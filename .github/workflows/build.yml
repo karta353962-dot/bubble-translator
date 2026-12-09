@@ -40,6 +40,12 @@ jobs:
             | tee build/xcodebuild.log | grep -E "error:|warning: .*deprecated|\*\* (ARCHIVE|BUILD)" || true
           test -d build/BubbleTranslator.xcarchive/Products/Applications/BubbleTranslator.app
 
+      - name: Verify app icon
+        run: |
+          APP=build/BubbleTranslator.xcarchive/Products/Applications/BubbleTranslator.app
+          test -f "$APP/Assets.car" || { echo "::error::Assets.car 不存在（App 圖示未編入）"; exit 1; }
+          plutil -extract CFBundleIcons xml1 -o - "$APP/Info.plist" || { echo "::error::Info.plist 缺少 CFBundleIcons"; exit 1; }
+
       - name: Ad-hoc sign with entitlements, package IPA
         # 先以 ad-hoc 簽章嵌入 entitlements（App Group），
         # 讓 Sideloadly / AltStore 重新簽署時能讀到所需的 App Group。
