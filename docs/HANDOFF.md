@@ -20,7 +20,7 @@ iOS「追星 AI 即時翻譯助手」第一階段技術驗證版：手動啟動�
 | GitHub repo | ✅ 公開：https://github.com/karta353962-dot/bubble-translator |
 | 雲端編譯（V1） | ✅ **通過**：Actions run #1 第一次就成功，日誌確認 `ARCHIVE SUCCEEDED`、`BroadcastExtension.appex` 已打包、App Group entitlement 已寫入 |
 | IPA | ✅ 在 Actions run #1 的 Artifacts（`BubbleTranslator-ipa`，保留到 2026-12-23）；公司電腦另有一份在 `build/`（不進版控） |
-| 免費 Apple ID 側載（V2） | ⏳ **尚未進行** |
+| 免費 Apple ID 側載（V2） | ✅ 主 App 可啟動、App Group 可用（**必須用 AltServer**；Sideloadly 不會註冊 App Group）。擴充程式待廣播測試 |
 | 實機驗證 V2–V23 | ⏳ 全部尚未進行 |
 | 第二階段（正式 AI 翻譯、直播字幕） | ⛔ 依規格，V1–V6 全部通過前不開始 |
 
@@ -28,10 +28,14 @@ iOS「追星 AI 即時翻譯助手」第一階段技術驗證版：手動啟動�
 
 ## 3. 下一步（依序）
 
-1. **安裝工具（使用者自己操作）**：iTunes（Apple 官網的 Windows 版，不是 Microsoft Store 版）、Sideloadly（sideloadly.io）。
+1. **安裝工具**：iTunes 與 iCloud 都要用 **Apple 官網 Windows 版**（不是 Microsoft Store 版），再裝 **AltServer**（winget `RileyTestut.AltServer`）。
+   - ⚠ **不要用 Sideloadly**：它用免費帳號簽署時不會註冊 App Group，主 App 與廣播擴充無法交換影格（2026-12-09 實測）。
 2. **取得 IPA**：登入 GitHub → repo 的 Actions → 最新一次成功的 run → Artifacts → `BubbleTranslator-ipa` → 解壓縮。
    - Artifact 過期後：到 Actions →「Build unsigned IPA」→ Run workflow 重新編譯。
-3. **側載**：Sideloadly 選擇 IPA → 輸入 Apple ID → Start。iPhone 開啟「開發者模式」，並在「VPN 與裝置管理」信任開發者。
+   - 編譯機用 `macos-15-intel`：`macos-latest`（arm64）在 2026-12-09 連續因容量不足排不到。
+3. **側載**：系統匣 AltServer 圖示 **Shift＋點擊** → Sideload .ipa… → 選 iPhone → 選 IPA → Apple ID。iPhone 在「VPN 與裝置管理」信任開發者。
+   - App ID 名稱來自 `CFBundleDisplayName`，必須是英數字（中文名放在 `zh-Hant.lproj/InfoPlist.strings`）。
+   - 實際 Bundle／App Group 會加上 Team ID：`com.kfansg86.bubbletranslator.88E26JPNK3`、`group.com.kfansg86.bubbletranslator.88E26JPNK3`（`AppGroup.swift` 會自動從描述檔找出）。
 4. **依 [README](../README.md)「實機測試步驟」測試**，結果填入 [VALIDATION.md](VALIDATION.md)，優先順序：
    - V2 能否安裝、啟動
    - V4 擷取的 Bubble 畫面是否可見（測試頁「匯出最新擷取影格」）。**這是最大風險：若 Bubble 遮蔽擷取內容，螢幕翻譯模式在 Bubble 上不可行**
@@ -86,3 +90,4 @@ iOS「追星 AI 即時翻譯助手」第一階段技術驗證版：手動啟動�
 | 日期 | 內容 |
 |---|---|
 | 2026-12-09 | 完成規格 v2、第一階段骨架、貼圖處理、懸浮框形狀與字級、第二階段翻譯策略；建立 GitHub repo；雲端編譯 run #1 成功（V1 通過）；IPA 已下載到公司電腦 |
+| 2026-12-09（家用電腦） | 加 App 圖示（泡泡）；CI 改用 macos-15-intel；Sideloadly 安裝後 App Group 不可用 → 加診斷 → 改用 AltServer（顯示名稱改英數字＋zh-Hant 在地化）→ **App Group 可用**。下一步：V3／V4 廣播擷取測試 |
