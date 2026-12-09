@@ -27,6 +27,16 @@ enum OverlayShape: String, Codable, CaseIterable, Identifiable {
         }
     }
     var aspectRatio: CGFloat { frameSize.width / frameSize.height }
+    /// 依「高度」設定縮短影格（寬度不變），PiP 視窗會跟著變矮
+    func frameSize(heightScale: Double) -> CGSize {
+        let base = frameSize
+        let h = (base.height * CGFloat(min(1, max(0.3, heightScale))) / 2).rounded() * 2
+        return CGSize(width: base.width, height: h)
+    }
+    func aspectRatio(heightScale: Double) -> CGFloat {
+        let s = frameSize(heightScale: heightScale)
+        return s.width / s.height
+    }
     /// 尚未取得實際顯示尺寸時假設的 PiP 寬度（pt）
     var assumedDisplayWidth: CGFloat { self == .portrait ? 180 : 280 }
 }
@@ -68,6 +78,8 @@ enum ImageTextPolicy: String, Codable, CaseIterable, Identifiable {
 /// 只有主 App 使用的設定（擷取參數放在 Shared/CaptureConfig）。
 struct AppSettings: Codable, Equatable {
     var overlayShape: OverlayShape = .wide
+    /// 懸浮框高度（相對於所選形狀，0.4–1）
+    var overlayHeight: Double = 1
     var fontScale: FontScale = .medium
     var imageTextPolicy: ImageTextPolicy = .merge
     var artistSide: ChatSide = .left
@@ -101,6 +113,7 @@ struct AppSettings: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppSettings()
         overlayShape = try c.decodeIfPresent(OverlayShape.self, forKey: .overlayShape) ?? d.overlayShape
+        overlayHeight = try c.decodeIfPresent(Double.self, forKey: .overlayHeight) ?? d.overlayHeight
         fontScale = try c.decodeIfPresent(FontScale.self, forKey: .fontScale) ?? d.fontScale
         imageTextPolicy = try c.decodeIfPresent(ImageTextPolicy.self, forKey: .imageTextPolicy) ?? d.imageTextPolicy
         artistSide = try c.decodeIfPresent(ChatSide.self, forKey: .artistSide) ?? d.artistSide

@@ -50,13 +50,29 @@ final class PiPController: NSObject, ObservableObject {
         DebugLog.log("PiP controller ready")
     }
 
+    /// 離開 App 時是否自動開懸浮框。使用者按 PiP 的 ✕ 關掉後就停用，
+    /// 直到再按「啟動 PiP」，否則每次切換 App 都會再跳出來。
+    func setAutoStart(_ on: Bool, reason: String) {
+        guard let controller, controller.canStartPictureInPictureAutomaticallyFromInline != on else { return }
+        controller.canStartPictureInPictureAutomaticallyFromInline = on
+        DebugLog.log("PiP auto-start \(on ? "on" : "off") (\(reason))")
+    }
+
+    /// 使用者按了 PiP 的「回到 App」按鈕（不是 ✕）
+    private var restoringToApp = false
+    /// 由 App 自己呼叫 stop()
+    private var stoppingByApp = false
+
     func start() {
         guard let controller else { return }
         if lastPixelBuffer == nil { lastError = "尚未有影格" }
+        setAutoStart(true, reason: "started by user")
         controller.startPictureInPicture()
     }
 
     func stop() {
+        stoppingByApp = true
+        setAutoStart(false, reason: "stopped in app")
         controller?.stopPictureInPicture()
     }
 
@@ -115,7 +131,19 @@ extension PiPController: AVPictureInPictureControllerDelegate {
         isActive = false
         displayWidth = nil
         onDisplayWidthChange?(nil)
-        DebugLog.log("PiP stopped")
+        if !restoringToApp && !stoppingByApp {
+            // 按 ✕ 關掉：不要在下次切換 App 時又自己跳出來
+            setAutoStart(false, reason: "closed with ✕")
+        }
+        DebugLog.log("PiP stopped\(restoringToApp ? " (back to app)" : "")")
+        restoringToApp = false
+        stoppingByApp = false
+    }
+
+    func pictureInPictureController(_ c: AVPictureInPictureController,
+                                    restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
+        restoringToApp = true
+        completionHandler(true)
     }
 
     func pictureInPictureController(_ c: AVPictureInPictureController,

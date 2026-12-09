@@ -46,6 +46,7 @@ struct OverlayState: Equatable {
     var displayMode: DisplayMode = .chineseOnly
     var maxEntries: Int = 4
     var shape: OverlayShape = .wide
+    var heightScale: Double = 1
     var fontScale: FontScale = .medium
     /// PiP 視窗實際顯示寬度（pt）；未知時用 shape.assumedDisplayWidth
     var displayWidth: CGFloat?

@@ -48,13 +48,16 @@ private struct DevConsoleContent: View {
     private var pipSection: some View {
         Section("PiP 懸浮視窗") {
             PiPHostView(layer: pip.displayLayer)
-                .aspectRatio(controller.settings.overlayShape.aspectRatio, contentMode: .fit)
+                .aspectRatio(controller.settings.overlayShape.aspectRatio(heightScale: controller.settings.overlayHeight),
+                             contentMode: .fit)
                 .frame(maxHeight: 260)
                 .listRowInsets(EdgeInsets())
             Picker("形狀", selection: $controller.settings.overlayShape) {
                 ForEach(OverlayShape.allCases) { Text($0.label).tag($0) }
             }
             .pickerStyle(.segmented)
+            Stepper("高度 \(Int((controller.settings.overlayHeight * 100).rounded()))%",
+                    value: $controller.settings.overlayHeight, in: 0.4...1, step: 0.1)
             Picker("字級", selection: $controller.settings.fontScale) {
                 ForEach(FontScale.allCases) { Text($0.label).tag($0) }
             }

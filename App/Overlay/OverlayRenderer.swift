@@ -33,7 +33,7 @@ final class OverlayRenderer {
     }
 
     func render(_ state: OverlayState) -> CVPixelBuffer? {
-        let size = state.shape.frameSize
+        let size = state.shape.frameSize(heightScale: state.heightScale)
         let w = Int(size.width), h = Int(size.height)
         let attrs: [String: Any] = [
             kCVPixelBufferCGImageCompatibilityKey as String: true,

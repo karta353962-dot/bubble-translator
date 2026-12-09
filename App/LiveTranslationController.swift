@@ -109,8 +109,10 @@ final class LiveTranslationController: ObservableObject {
             pipeline.setEnabled(true)
             let running = extensionStats?.state == .running && isExtensionAlive
             overlay.status = running ? .waiting : .notStarted
+            pip.setAutoStart(true, reason: "translation enabled")
             DebugLog.log("translation enabled")
         } else {
+            pip.setAutoStart(false, reason: "translation disabled")
             stopEverything(reason: "translation disabled by user")
         }
         render()
@@ -195,6 +197,7 @@ final class LiveTranslationController: ObservableObject {
         overlay.displayMode = settings.displayMode
         overlay.maxEntries = settings.maxEntries
         overlay.shape = settings.overlayShape
+        overlay.heightScale = settings.overlayHeight
         overlay.fontScale = settings.fontScale
         pipeline.setArtistSide(settings.artistSide)
         failureFlag.value = settings.simulateNetworkFailure
