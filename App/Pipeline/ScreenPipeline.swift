@@ -58,7 +58,9 @@ final class ScreenPipeline {
 
         let visible = mask.map { m in lines.filter { !$0.box.intersects(m) } } ?? lines
         let parsed = parser.parse(visible, animated: meta.animated, occluder: mask)
-        let outcome = dedup.ingest(parsed.bubbles)
+        // 切換聊天室或整頁跳動的差異通常 > 0.3；新訊息推上來約 0.003–0.04
+        let localChange = (meta.change ?? 1) < 0.12
+        let outcome = dedup.ingest(parsed.bubbles, localChange: localChange)
         let imageBlocks = parsed.bubbles.filter { $0.kind == .imageText }.count
 
         let summary: String

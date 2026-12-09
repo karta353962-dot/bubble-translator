@@ -32,7 +32,13 @@ final class MessageDeduplicator {
 
     func reset() { history.removeAll() }
 
-    func ingest(_ bubbles: [ChatBubble], now: Date = Date()) -> Outcome {
+    /// 畫面只有局部變化、卻完全對不上歷史時，最多把幾則當新訊息
+    var maxContinuation = 8
+
+    /// - localChange: 擴充程式回報這張與上一張只有局部變化（不是切換聊天室或整頁跳動）。
+    ///   例如畫面上方有一張大貼圖、只剩一兩則文字，一次來好幾則就把舊的全擠出畫面，
+    ///   這時對不上歷史並不是換了聊天室，而是全部都是新訊息。
+    func ingest(_ bubbles: [ChatBubble], localChange: Bool = false, now: Date = Date()) -> Outcome {
         let screen = bubbles.map {
             ChatMessage(text: $0.text, lines: $0.lines, normalized: Self.normalize($0.text),
                         speaker: $0.speaker, kind: $0.kind, firstSeen: now)
@@ -45,6 +51,10 @@ final class MessageDeduplicator {
         }
 
         switch align(screen) {
+        case .none where localChange && screen.count <= maxContinuation:
+            history.append(contentsOf: screen)
+            if history.count > capacity { history.removeFirst(history.count - capacity) }
+            return .appended(screen)
         case .none:
             history = screen
             return .reset(count: screen.count)

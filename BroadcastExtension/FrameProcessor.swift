@@ -98,7 +98,7 @@ final class FrameProcessor {
             return
         }
 
-        if emit(pixelBuffer, roi: roi, width: width, height: height, forced: false) {
+        if emit(pixelBuffer, roi: roi, width: width, height: height, forced: false, change: Double(change)) {
             lastEmittedSignature = signature
             noteEmit(mask: mask, now: now)
             DebugLog.log(String(format: "emit seq=%d change=%.4f cells=%d animatedCells=%d",
@@ -146,7 +146,7 @@ final class FrameProcessor {
         let change = lastEmittedSignature.map { FrameDiffer.distance($0, signature, excluding: mask) } ?? 1
         guard change > config.changeThreshold else { return }
         lastForcedEmit = now
-        if emit(pixelBuffer, roi: roi, width: width, height: height, forced: true) {
+        if emit(pixelBuffer, roi: roi, width: width, height: height, forced: true, change: Double(change)) {
             lastEmittedSignature = signature
             noteEmit(mask: mask, now: now)
             stats.update { $0.forcedEmits += 1 }
@@ -166,7 +166,8 @@ final class FrameProcessor {
         stats.update { $0.animatedCells = count }
     }
 
-    private func emit(_ pixelBuffer: CVPixelBuffer, roi: CGRect, width: Int, height: Int, forced: Bool) -> Bool {
+    private func emit(_ pixelBuffer: CVPixelBuffer, roi: CGRect, width: Int, height: Int, forced: Bool,
+                      change: Double? = nil) -> Bool {
         autoreleasepool {
             // CIImage 原點在左下，需要轉換 ROI
             let ciRect = CGRect(x: roi.minX, y: CGFloat(height) - roi.maxY, width: roi.width, height: roi.height)
@@ -189,7 +190,7 @@ final class FrameProcessor {
                 try FrameStore.write(jpeg: jpeg, seq: seq, capturedAt: capturedAt,
                                      fullWidth: width, fullHeight: height,
                                      roiY: Double(roi.minY), roiHeight: Double(roi.height),
-                                     animated: animated, forced: forced)
+                                     animated: animated, forced: forced, change: change)
             } catch {
                 DebugLog.log("frame write failed: \(error.localizedDescription)")
                 return false

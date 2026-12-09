@@ -73,6 +73,8 @@ struct FrameMeta: Codable {
     var animated: AnimatedGrid?
     /// 是否為「最長等待保底」強制輸出的影格
     var forced: Bool?
+    /// 與上一張輸出影格的畫面差異（0–1）；舊版擴充程式沒有此欄位
+    var change: Double?
 }
 
 /// 透過 App Group 共用容器交換影格。
@@ -85,14 +87,15 @@ enum FrameStore {
     }
 
     static func write(jpeg: Data, seq: Int, capturedAt: Double, fullWidth: Int, fullHeight: Int,
-                      roiY: Double, roiHeight: Double, animated: AnimatedGrid?, forced: Bool) throws {
+                      roiY: Double, roiHeight: Double, animated: AnimatedGrid?, forced: Bool,
+                      change: Double? = nil) throws {
         guard let dir = directory else { throw CocoaError(.fileNoSuchFile) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let name = "frame-\(seq % slotCount).jpg"
         try jpeg.write(to: dir.appendingPathComponent(name), options: .atomic)
         let meta = FrameMeta(seq: seq, capturedAt: capturedAt, fullWidth: fullWidth, fullHeight: fullHeight,
                              roiY: roiY, roiHeight: roiHeight, fileName: name,
-                             animated: animated, forced: forced)
+                             animated: animated, forced: forced, change: change)
         try JSONEncoder().encode(meta).write(to: dir.appendingPathComponent("latest.json"), options: .atomic)
     }
 
