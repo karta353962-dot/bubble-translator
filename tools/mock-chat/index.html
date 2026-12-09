@@ -62,10 +62,15 @@
     background: linear-gradient(160deg, #c9d6ff, #e2e2e2 45%, #f5c6aa);
   }
   .photo .caption { position: absolute; left: 12px; right: 12px; bottom: 12px; font-size: 12px; color: #333; background: rgba(255,255,255,.7); padding: 4px 6px; border-radius: 6px; }
+  /* 底部區塊高度約佔畫面 17%，對應 App「擷取參數 → 下方排除 0.14」。
+     太矮的話，最新一則會落在排除區裡，要等下一則把它推上去才翻。 */
   footer {
-    flex: none; padding: 8px 12px calc(env(safe-area-inset-bottom) + 8px);
-    background: var(--bar); border-top: 1px solid rgba(0,0,0,.06); display: flex; gap: 8px; align-items: center;
+    flex: none; min-height: 17dvh; padding: 8px 12px calc(env(safe-area-inset-bottom) + 8px);
+    background: var(--bar); border-top: 1px solid rgba(0,0,0,.06);
+    display: flex; flex-direction: column; gap: 10px;
   }
+  footer .row1 { display: flex; gap: 8px; align-items: center; }
+  footer .tools { display: flex; justify-content: space-around; color: #bbb; font-size: 22px; }
   footer .input { flex: 1; background: #f1f1f1; color: #aaa; border-radius: 18px; padding: 9px 14px; font-size: 15px; }
   footer .send { color: #bbb; font-size: 22px; }
 
@@ -104,8 +109,11 @@
 <div id="chat"></div>
 
 <footer>
-  <div class="input">메시지를 입력하세요</div>
-  <div class="send">➤</div>
+  <div class="row1">
+    <div class="input">메시지를 입력하세요</div>
+    <div class="send">➤</div>
+  </div>
+  <div class="tools"><span>＋</span><span>☺︎</span><span>▣</span><span>♪</span></div>
 </footer>
 
 <div id="panel">
