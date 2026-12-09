@@ -104,7 +104,9 @@ final class MessageDeduplicator {
             endScore = dp[i][m]; consumed = i
         }
         let fullScore = (1...m).map { dp[n][$0] }.max() ?? 0
-        if endScore >= 2 && endScore >= fullScore { return .atEnd(consumed: consumed) }
+        // endScore 1 = 對到一則後，歷史最後一則在畫面上找不到（例如基準影格把 PiP 底下的字也讀進去了）。
+        // 只有一兩則訊息的短畫面靠這個才不會被誤判成捲動、卡住後面的新訊息。
+        if endScore >= 1 && endScore >= fullScore { return .atEnd(consumed: consumed) }
         return .scrolled
     }
 
