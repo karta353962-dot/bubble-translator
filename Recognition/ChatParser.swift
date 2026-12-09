@@ -31,7 +31,7 @@ struct ParseResult {
     var animatedLinesDropped: Int
     /// ARTIST 標籤、暱稱、頭像字等被排除的行數
     var headerLinesDropped: Int = 0
-    /// 緊貼 PiP 上緣、可能被蓋住一部分而暫緩輸出的氣泡數
+    /// 緊貼 PiP 上緣、或有幾行落在動畫區，可能不完整而暫緩輸出的氣泡數
     var occludedBubbles: Int = 0
 }
 
@@ -60,8 +60,14 @@ struct ChatParser {
     ///   先不輸出，等訊息往上捲、完整露出後再翻，避免只翻到半則。
     mutating func parse(_ lines: [OCRLine], animated: AnimatedGrid?, occluder: CGRect? = nil) -> ParseResult {
         var dropped = 0
+        /// 被動畫區略過、但看起來是訊息文字的行：它所屬的氣泡此刻不完整
+        var droppedTextBoxes: [CGRect] = []
         let candidates = lines.filter { line in
-            if let animated, animated.covers(line.box) { dropped += 1; return false }
+            if let animated, animated.covers(line.box) {
+                dropped += 1
+                if isMessageLine(line) { droppedTextBoxes.append(line.box) }
+                return false
+            }
             return isMessageLine(line)
         }.sorted { $0.box.minY < $1.box.minY }
         let (kept, headerCount) = removeHeaders(candidates)
@@ -84,6 +90,19 @@ struct ChatParser {
             }
         }
         var occluded = 0
+        // 長訊息有幾行落在動畫區（例如旁邊的動態貼圖、捲動中）被略過時，剩下的行只是半則：
+        // 先不輸出，等動畫區清除、整則完整後再翻，避免先翻半則、再翻整則。
+        if !droppedTextBoxes.isEmpty, let typical = typicalLineHeight {
+            bubbles.removeAll { b in
+                let partial = droppedTextBoxes.contains { d in
+                    let horizontal = d.maxX > b.box.minX && d.minX < b.box.maxX
+                    let gap = max(d.minY - b.box.maxY, b.box.minY - d.maxY)
+                    return horizontal && gap < typical * 1.0
+                }
+                if partial { occluded += 1 }
+                return partial
+            }
+        }
         if let occluder, let typical = typicalLineHeight {
             bubbles.removeAll { b in
                 let horizontal = b.box.maxX > occluder.minX && b.box.minX < occluder.maxX
