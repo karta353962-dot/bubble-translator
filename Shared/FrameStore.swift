@@ -17,15 +17,43 @@ struct AnimatedGrid: Codable {
         return cellSet.contains(r * cols + c)
     }
 
-    /// 文字框中心或過半取樣點落在動畫區即視為動畫區內的文字。
+    /// 文字框中心或過半取樣點落在動畫區「核心」即視為動畫區內的文字。
+    ///
+    /// 擴充程式會把動畫區向外擴張 1 格（約一行字高）以涵蓋邊緣；用來判斷畫面靜止沒問題，
+    /// 但緊貼在動態貼圖下方的訊息會整行落在這圈擴張裡而被誤略過。
+    /// 判斷文字時先內縮 1 格（形態學 opening），只略過真正在動的區域。
     func covers(_ box: CGRect) -> Bool {
         guard !cells.isEmpty else { return false }
-        if contains(CGPoint(x: box.midX, y: box.midY)) { return true }
+        let core = coreSet
+        let inCore = { (p: CGPoint) -> Bool in core.contains(self.cellIndex(p)) }
+        if inCore(CGPoint(x: box.midX, y: box.midY)) { return true }
         let samples = [0.15, 0.5, 0.85].map { CGPoint(x: box.minX + box.width * $0, y: box.midY) }
-        return samples.filter(contains).count >= 2
+        return samples.filter(inCore).count >= 2
+    }
+
+    private func cellIndex(_ p: CGPoint) -> Int {
+        let c = min(cols - 1, max(0, Int(p.x * Double(cols))))
+        let r = min(rows - 1, max(0, Int(p.y * Double(rows))))
+        return r * cols + c
     }
 
     private var cellSet: Set<Int> { Set(cells) }
+
+    /// 內縮 1 格：周圍 8 格（超出邊界的不算）都在動畫區的格子才算核心。
+    private var coreSet: Set<Int> {
+        let all = cellSet
+        return all.filter { i in
+            let r = i / cols, c = i % cols
+            for dr in -1...1 {
+                for dc in -1...1 {
+                    let rr = r + dr, cc = c + dc
+                    guard rr >= 0, rr < rows, cc >= 0, cc < cols else { continue }
+                    if !all.contains(rr * cols + cc) { return false }
+                }
+            }
+            return true
+        }
+    }
 }
 
 /// 擴充程式輸出的影格中繼資料。
