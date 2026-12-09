@@ -31,7 +31,11 @@ targets:
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: 追星翻譯
+        # 必須是英數字：AltServer 以此名稱註冊 App ID，Apple 會拒絕中文（"The name for this app is invalid"）。
+        # 中文名稱放在 zh-Hant.lproj/InfoPlist.strings，中文介面的 iPhone 會顯示「追星翻譯」。
+        CFBundleDisplayName: BubbleTranslator
+        CFBundleDevelopmentRegion: en
+        CFBundleAllowMixedLocalizations: true
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
@@ -61,7 +65,8 @@ targets:
     info:
       path: BroadcastExtension/Info.plist
       properties:
-        CFBundleDisplayName: 追星翻譯廣播
+        CFBundleDisplayName: BubbleTranslatorBroadcast  # 中文名稱見 zh-Hant.lproj
+        CFBundleDevelopmentRegion: en
         AppGroupIdentifier: group.com.kfansg86.bubbletranslator
         NSExtension:
           NSExtensionPointIdentifier: com.apple.broadcast-services-upload

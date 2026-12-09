@@ -14,7 +14,7 @@
 | # | 項目 | 結果（通過／失敗／部分） | 證據與備註 |
 |---|---|---|---|
 | V1 | 雲端編譯產出含 `.appex` 的 IPA | | |
-| V2 | 免費帳號側載，主 App＋擴充程式皆可啟動 | 主 App ✅（2026-12-09）；擴充程式待廣播測試確認 | Sideloadly 0.80、iOS 27.2.1 |
+| V2 | 免費帳號側載，主 App＋擴充程式皆可啟動 | 主 App ✅（2026-12-09）；**App Group ❌**（Sideloadly 簽出的描述檔沒有任何 application-groups） | Sideloadly 0.80、iOS 27.2.1；Bundle 被改為 `com.kfansg86.bubbletranslator.88E26JPNK3`（自動 bundle ID 加上 Team ID） |
 | V3 | 切到 Bubble 後擴充程式持續收到影格 | | 影格計數、心跳 |
 | V4 | Bubble 擷取畫面內容可見（未被遮蔽或變黑） | | 匯出 frames/ 影像 |
 | V5 | 切到 Bubble 後 PiP 持續 ≥ 30 分鐘 | | |

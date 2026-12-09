@@ -47,6 +47,18 @@ jobs:
           test -f "$APP/Assets.car" || { echo "::error::Assets.car 不存在（App 圖示未編入）"; exit 1; }
           plutil -extract CFBundleIcons xml1 -o - "$APP/Info.plist" || { echo "::error::Info.plist 缺少 CFBundleIcons"; exit 1; }
 
+      - name: Verify display names (ASCII for AltServer, zh-Hant localized)
+        run: |
+          APP=build/BubbleTranslator.xcarchive/Products/Applications/BubbleTranslator.app
+          APPEX="$APP/PlugIns/BroadcastExtension.appex"
+          for B in "$APP" "$APPEX"; do
+            NAME=$(plutil -extract CFBundleDisplayName raw -o - "$B/Info.plist")
+            echo "$B: CFBundleDisplayName=$NAME"
+            echo "$NAME" | LC_ALL=C grep -q '^[A-Za-z0-9 ]*$' || { echo "::error::$B 顯示名稱含非英數字，AltServer 會拒絕"; exit 1; }
+            test -f "$B/zh-Hant.lproj/InfoPlist.strings" || { echo "::error::$B 缺少 zh-Hant.lproj/InfoPlist.strings"; exit 1; }
+            plutil -p "$B/zh-Hant.lproj/InfoPlist.strings"
+          done
+
       - name: Ad-hoc sign with entitlements, package IPA
         # 先以 ad-hoc 簽章嵌入 entitlements（App Group），
         # 讓 Sideloadly / AltStore 重新簽署時能讀到所需的 App Group。
