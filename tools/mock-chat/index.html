@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="模擬聊天室">
+<title>模擬聊天室（測試用）</title>
+<style>
+  :root {
+    --bg: #f6d5c8;
+    --artist-bubble: #ffffff;
+    --fan-bubble: #1f6fd1;
+    --badge: #2b8fe0;
+    --time: #8a7f7a;
+    --bar: rgba(255,255,255,.92);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overscroll-behavior: none; }
+  body {
+    font-family: -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "PingFang TC", sans-serif;
+    background: var(--bg) center/cover no-repeat fixed;
+    display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
+  }
+  header {
+    flex: none; display: flex; align-items: center; gap: 10px;
+    padding: calc(env(safe-area-inset-top) + 8px) 14px 10px;
+    background: var(--bar); border-bottom: 1px solid rgba(0,0,0,.06);
+  }
+  header .back { font-size: 26px; color: #444; width: 22px; }
+  header .title { flex: 1; text-align: center; font-weight: 700; font-size: 17px; }
+  header .title small { display: block; font-weight: 400; font-size: 11px; color: #999; }
+  header .gear { font-size: 20px; width: 22px; text-align: right; opacity: .45; }
+  #chat { flex: 1; overflow-y: auto; padding: 12px 10px 18px; }
+  .row { display: flex; margin: 10px 0; align-items: flex-end; gap: 6px; }
+  .row.artist { align-items: flex-start; }
+  .row.fan { justify-content: flex-end; }
+  .avatar {
+    flex: none; width: 46px; height: 46px; border-radius: 50%;
+    border: 2px solid #3b9be8; background: radial-gradient(circle at 35% 35%, #ffe3ec, #d9a7c7 60%, #a77bb5);
+    display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 18px;
+  }
+  .col { display: flex; flex-direction: column; max-width: 74%; }
+  .who { display: flex; align-items: center; gap: 6px; margin: 2px 0 4px 2px; font-size: 14px; }
+  .badge { background: var(--badge); color: #fff; font-size: 10px; font-weight: 800; letter-spacing: .5px; padding: 2px 7px; border-radius: 9px; }
+  .line { display: flex; align-items: flex-end; gap: 6px; }
+  .row.fan .line { flex-direction: row-reverse; }
+  .bubble {
+    padding: 10px 14px; border-radius: 20px; font-size: 17px; line-height: 1.38;
+    word-break: keep-all; overflow-wrap: anywhere; white-space: pre-wrap;
+  }
+  .artist .bubble { background: var(--artist-bubble); color: #111; border-top-left-radius: 6px; }
+  .fan .bubble { background: var(--fan-bubble); color: #fff; border-bottom-right-radius: 6px; max-width: 74vw; }
+  .time { flex: none; font-size: 11px; color: var(--time); margin-bottom: 2px; }
+  .sticker { width: 150px; height: 150px; }
+  .sticker.animated svg { animation: hop 0.9s ease-in-out infinite; transform-origin: 50% 90%; }
+  @keyframes hop { 0%,100% { transform: translateY(0) scale(1,1); } 40% { transform: translateY(-14px) scale(.96,1.04); } 60% { transform: translateY(0) scale(1.06,.94); } }
+  .photo {
+    width: 220px; height: 260px; border-radius: 16px; position: relative; overflow: hidden;
+    background: linear-gradient(160deg, #c9d6ff, #e2e2e2 45%, #f5c6aa);
+  }
+  .photo .caption { position: absolute; left: 12px; right: 12px; bottom: 12px; font-size: 12px; color: #333; background: rgba(255,255,255,.7); padding: 4px 6px; border-radius: 6px; }
+  footer {
+    flex: none; padding: 8px 12px calc(env(safe-area-inset-bottom) + 8px);
+    background: var(--bar); border-top: 1px solid rgba(0,0,0,.06); display: flex; gap: 8px; align-items: center;
+  }
+  footer .input { flex: 1; background: #f1f1f1; color: #aaa; border-radius: 18px; padding: 9px 14px; font-size: 15px; }
+  footer .send { color: #bbb; font-size: 22px; }
+
+  /* 設定面板（開啟時請不要在廣播中，避免被擷取） */
+  #panel { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; z-index: 10; }
+  #panel.open { display: block; }
+  #panel .sheet {
+    position: absolute; left: 0; right: 0; bottom: 0; max-height: 88dvh; overflow-y: auto;
+    background: #fff; border-radius: 18px 18px 0 0; padding: 16px 18px calc(env(safe-area-inset-bottom) + 18px);
+    font-family: -apple-system, "PingFang TC", sans-serif; font-size: 15px;
+  }
+  .sheet h2 { margin: 0 0 6px; font-size: 18px; }
+  .sheet .hint { color: #888; font-size: 12px; margin: 0 0 12px; }
+  .sheet label { display: flex; justify-content: space-between; align-items: center; padding: 9px 0; border-bottom: 1px solid #f0f0f0; gap: 10px; }
+  .sheet input[type=number] { width: 70px; font-size: 15px; padding: 4px; }
+  .sheet input[type=text] { width: 60%; font-size: 15px; padding: 4px; }
+  .sheet .btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+  .sheet button { font-size: 15px; padding: 9px 12px; border-radius: 10px; border: 0; background: #eef2f7; }
+  .sheet button.primary { background: #1f6fd1; color: #fff; }
+  #log { font-family: ui-monospace, Menlo, monospace; font-size: 11px; background: #f7f7f7; border-radius: 8px; padding: 8px; max-height: 180px; overflow-y: auto; white-space: pre-wrap; }
+  #status { font-size: 12px; color: #666; }
+
+  #start { position: fixed; inset: 0; z-index: 20; background: rgba(255,255,255,.96); display: grid; place-items: center; text-align: center; font-family: -apple-system, "PingFang TC", sans-serif; }
+  #start.hidden { display: none; }
+  #start button { font-size: 18px; padding: 14px 26px; border-radius: 14px; border: 0; background: #1f6fd1; color: #fff; }
+  #start p { color: #666; font-size: 13px; max-width: 300px; line-height: 1.6; }
+</style>
+</head>
+<body>
+<header>
+  <div class="back">‹</div>
+  <div class="title" id="title">하루 ✿<small>모의 채팅 · 테스트용</small></div>
+  <div class="gear" id="gear">⚙︎</div>
+</header>
+
+<div id="chat"></div>
+
+<footer>
+  <div class="input">메시지를 입력하세요</div>
+  <div class="send">➤</div>
+</footer>
+
+<div id="panel">
+  <div class="sheet">
+    <h2>模擬聊天室設定</h2>
+    <p class="hint">測試「追星翻譯」用的本機頁面。開廣播前請先關掉這個面板，面板也會被擷取。</p>
+    <div id="status"></div>
+    <label>最短間隔（秒）<input type="number" id="minS" min="3" max="600"></label>
+    <label>最長間隔（秒）<input type="number" id="maxS" min="3" max="1200"></label>
+    <label>藝人暱稱<input type="text" id="nick"></label>
+    <label>連發（2–4 則）<input type="checkbox" id="optBurst"></label>
+    <label>長訊息（會換行）<input type="checkbox" id="optLong"></label>
+    <label>重複同一句<input type="checkbox" id="optDup"></label>
+    <label>動態貼圖<input type="checkbox" id="optSticker"></label>
+    <label>靜態貼圖<input type="checkbox" id="optStatic"></label>
+    <label>圖片（含小字）<input type="checkbox" id="optPhoto"></label>
+    <label>粉絲訊息（右側，不應翻譯）<input type="checkbox" id="optFan"></label>
+    <label>背景照片<input type="file" id="bgFile" accept="image/*"></label>
+    <div class="btns">
+      <button class="primary" id="btnToggle">暫停</button>
+      <button id="btnNow">立刻送一則</button>
+      <button id="btnBurst">立刻連發 3 則</button>
+      <button id="btnClear">清空聊天</button>
+      <button id="btnBgReset">移除背景照片</button>
+    </div>
+    <h2 style="font-size:15px">送出紀錄（藝人訊息）</h2>
+    <div id="log"></div>
+    <div class="btns">
+      <button id="btnCopy">複製紀錄</button>
+      <button id="btnSave">下載紀錄 .txt</button>
+      <button class="primary" id="btnClose">關閉</button>
+    </div>
+  </div>
+</div>
+
+<div id="start">
+  <div>
+    <h2>模擬聊天室</h2>
+    <p>藝人訊息（左側）會依設定的間隔自動出現。<br>點右上角 ⚙︎ 可以調整間隔與情境。<br>建議先「加入主畫面」再開啟，畫面會更像 App。</p>
+    <button id="btnStart">開始</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  // ---- 原創測試語句（韓文），不取自任何藝人實際訊息 ----
+  const SHORT = [
+    "다들 저녁 먹었어?", "오늘 날씨 진짜 좋다", "연습 끝났어요 ㅎㅎ", "보고 싶었어요",
+    "지금 뭐 해요?", "졸려요 ㅠㅠ", "오늘도 고마워요", "커피 마시는 중 ☕",
+    "내일 비 온대요 우산 챙겨요", "방금 일어났어요", "노래 듣고 있어요 🎧", "배고프다",
+    "다들 잘 자요 🌙", "오늘 하루 어땠어요?", "새 옷 샀어요", "산책 다녀왔어요",
+    "생각보다 춥네요", "물 많이 마셔요", "곧 만나요 💕", "사진 찍었는데 마음에 안 들어 ㅋㅋ",
+    "점심 뭐 먹지", "운동 하고 왔어요 💪", "고양이 영상 보는 중", "오늘 너무 바빴어요",
+    "주말에 뭐 해요?", "감기 조심해요", "ㅋㅋㅋㅋㅋ", "헐 대박", "응원해 줘서 고마워요 🥰", "잠깐만요!",
+  ];
+  const LONG = [
+    "오늘 연습실에서 하루 종일 있었는데 생각보다 시간이 빨리 갔어요. 다들 오늘 하루도 정말 수고 많았어요 💕",
+    "아까 길에서 강아지를 봤는데 너무 귀여워서 한참 쳐다봤어요 ㅋㅋ 다음에 사진 찍으면 보여줄게요",
+    "요즘 날씨가 갑자기 추워져서 감기 걸린 사람이 많대요. 따뜻하게 입고 다니고 밥도 꼭 챙겨 먹어요!",
+    "내일은 조금 일찍 일어나야 해서 먼저 잘게요. 오늘 이야기 많이 해 줘서 고마워요 잘 자요 🌙",
+  ];
+  const FAN = ["오늘도 화이팅!", "보고 싶어요 😍", "밥 먹었어요!", "사랑해요 💙"];
+  const PHOTO_CAPTION = ["오늘의 사진 · 12월", "연습실에서", "산책 중 찍은 하늘"];
+
+  const $ = id => document.getElementById(id);
+  const chat = $("chat");
+  const DEF = { minS: 20, maxS: 90, nick: "하루 ✿ʚ୨୧ɞ", optBurst: true, optLong: true, optDup: true,
+                optSticker: false, optStatic: true, optPhoto: false, optFan: true, bg: "" };
+  let stored = {};
+  try { stored = JSON.parse(localStorage.getItem("mockchat") || "{}"); } catch (e) {}
+  const cfg = Object.assign({}, DEF, stored);
+  const save = () => { try { localStorage.setItem("mockchat", JSON.stringify(cfg)); } catch (e) { if (cfg.bg) throw e; } };
+  let running = false, timer = null, nextAt = 0, lastText = "", sent = [], wakeLock = null;
+
+  const hhmm = d => d.toTimeString().slice(0, 5);
+  const hhmmss = d => d.toTimeString().slice(0, 8);
+  const pick = a => a[Math.floor(Math.random() * a.length)];
+
+  function applyBg() {
+    document.body.style.backgroundImage = cfg.bg ? `url(${cfg.bg})` : "";
+  }
+
+  function scrollBottom() { chat.scrollTop = chat.scrollHeight; }
+
+  function trim() { while (chat.children.length > 80) chat.removeChild(chat.firstChild); }
+
+  function artistRow(contentEl, kind, text) {
+    const now = new Date();
+    const row = document.createElement("div");
+    row.className = "row artist";
+    row.innerHTML = `<div class="avatar">하</div><div class="col"><div class="who"><span class="badge">ARTIST</span><span class="nick"></span></div><div class="line"></div></div>`;
+    row.querySelector(".nick").textContent = cfg.nick;
+    const line = row.querySelector(".line");
+    line.appendChild(contentEl);
+    const t = document.createElement("span"); t.className = "time"; t.textContent = hhmm(now); line.appendChild(t);
+    chat.appendChild(row); trim(); scrollBottom();
+    sent.push(`${hhmmss(now)}\t${kind}\t${text}`);
+    renderLog();
+  }
+
+  function sendText(text, kind = "text") {
+    const b = document.createElement("div"); b.className = "bubble"; b.textContent = text;
+    artistRow(b, kind, text); lastText = text;
+  }
+
+  function sendSticker(animated) {
+    const s = document.createElement("div");
+    s.className = "sticker" + (animated ? " animated" : "");
+    // 原創角色：圓滾滾的小糰子
+    s.innerHTML = `<svg viewBox="0 0 150 150" width="150" height="150">
+      <ellipse cx="75" cy="138" rx="42" ry="7" fill="rgba(0,0,0,.12)"/>
+      <path d="M30 105 C 22 55, 55 22, 78 24 C 108 26, 128 58, 120 104 C 116 128, 36 130, 30 105 Z" fill="#fff6e8" stroke="#8a5a44" stroke-width="4"/>
+      <circle cx="60" cy="72" r="5" fill="#4a2f25"/><circle cx="94" cy="72" r="5" fill="#4a2f25"/>
+      <ellipse cx="50" cy="86" rx="8" ry="5" fill="#ffb3c1"/><ellipse cx="104" cy="86" rx="8" ry="5" fill="#ffb3c1"/>
+      <path d="M68 86 Q 77 94 86 86" fill="none" stroke="#4a2f25" stroke-width="3" stroke-linecap="round"/>
+      <path d="M64 30 Q 70 14 80 26" fill="none" stroke="#8a5a44" stroke-width="4" stroke-linecap="round"/>
+    </svg>`;
+    artistRow(s, animated ? "sticker(animated)" : "sticker(static)", "");
+  }
+
+  function sendPhoto() {
+    const p = document.createElement("div"); p.className = "photo";
+    const cap = pick(PHOTO_CAPTION);
+    p.innerHTML = `<div class="caption"></div>`; p.querySelector(".caption").textContent = cap;
+    artistRow(p, "photo", cap);
+  }
+
+  function sendFan() {
+    const now = new Date();
+    const text = pick(FAN);
+    const row = document.createElement("div"); row.className = "row fan";
+    row.innerHTML = `<div class="col"><div class="line"><div class="bubble"></div><span class="time"></span></div></div>`;
+    row.querySelector(".bubble").textContent = text;
+    row.querySelector(".time").textContent = hhmm(now);
+    chat.appendChild(row); trim(); scrollBottom();
+    sent.push(`${hhmmss(now)}\tfan(right)\t${text}`); renderLog();
+  }
+
+  function newShort() {
+    let t; do { t = pick(SHORT); } while (t === lastText && SHORT.length > 1); return t;
+  }
+
+  function burst(n) {
+    let delay = 0;
+    for (let i = 0; i < n; i++) {
+      setTimeout(() => sendText(newShort(), `burst ${i + 1}/${n}`), delay);
+      delay += 800 + Math.random() * 1700;
+    }
+  }
+
+  function scenario() {
+    const opts = [["text", 55]];
+    if (cfg.optBurst) opts.push(["burst", 14]);
+    if (cfg.optLong) opts.push(["long", 10]);
+    if (cfg.optDup && lastText) opts.push(["dup", 7]);
+    if (cfg.optSticker) opts.push(["sticker", 5]);
+    if (cfg.optStatic) opts.push(["static", 5]);
+    if (cfg.optPhoto) opts.push(["photo", 5]);
+    if (cfg.optFan) opts.push(["fan", 8]);
+    let r = Math.random() * opts.reduce((s, o) => s + o[1], 0);
+    for (const [k, w] of opts) { if ((r -= w) < 0) return k; }
+    return "text";
+  }
+
+  function fire() {
+    switch (scenario()) {
+      case "burst": burst(2 + Math.floor(Math.random() * 3)); break;
+      case "long": sendText(pick(LONG), "long"); break;
+      case "dup": sendText(lastText, "duplicate"); break;
+      case "sticker": sendSticker(true); break;
+      case "static": sendSticker(false); break;
+      case "photo": sendPhoto(); break;
+      case "fan": sendFan(); break;
+      default: sendText(newShort());
+    }
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    if (!running) return;
+    const lo = Math.max(3, +cfg.minS), hi = Math.max(lo, +cfg.maxS);
+    const ms = (lo + Math.random() * (hi - lo)) * 1000;
+    nextAt = Date.now() + ms;
+    timer = setTimeout(() => { fire(); schedule(); }, ms);
+  }
+
+  function renderLog() {
+    $("log").textContent = sent.length ? sent.slice(-200).join("\n") : "（尚無）";
+    $("log").scrollTop = $("log").scrollHeight;
+  }
+
+  setInterval(() => {
+    $("status").textContent = running
+      ? `執行中 · 下一則約 ${Math.max(0, Math.round((nextAt - Date.now()) / 1000))} 秒後 · 已送出 ${sent.length} 筆`
+      : `已暫停 · 已送出 ${sent.length} 筆`;
+    $("btnToggle").textContent = running ? "暫停" : "繼續";
+  }, 500);
+
+  async function keepAwake() {
+    try { if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {}
+  }
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && running) keepAwake(); });
+
+  // ---- 設定面板 ----
+  const bindNum = id => { $(id).value = cfg[id]; $(id).onchange = () => { cfg[id] = +$(id).value; save(); schedule(); }; };
+  const bindChk = id => { $(id).checked = cfg[id]; $(id).onchange = () => { cfg[id] = $(id).checked; save(); }; };
+  bindNum("minS"); bindNum("maxS");
+  ["optBurst", "optLong", "optDup", "optSticker", "optStatic", "optPhoto", "optFan"].forEach(bindChk);
+  $("nick").value = cfg.nick; $("nick").onchange = () => { cfg.nick = $("nick").value || DEF.nick; save(); };
+  $("bgFile").onchange = e => {
+    const f = e.target.files[0]; if (!f) return;
+    const img = new Image(), url = URL.createObjectURL(f);
+    img.onload = () => {  // 縮小後存起來，避免超過 localStorage 上限
+      const c = document.createElement("canvas"), s = Math.min(1, 900 / Math.max(img.width, img.height));
+      c.width = img.width * s; c.height = img.height * s;
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      cfg.bg = c.toDataURL("image/jpeg", 0.8);
+      try { save(); } catch (err) { cfg.bg = ""; alert("照片太大，請換一張"); }
+      applyBg(); URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  };
+  $("btnBgReset").onclick = () => { cfg.bg = ""; save(); applyBg(); };
+  $("gear").onclick = $("title").onclick = () => { renderLog(); $("panel").classList.add("open"); };
+  $("btnClose").onclick = () => $("panel").classList.remove("open");
+  $("panel").onclick = e => { if (e.target.id === "panel") $("panel").classList.remove("open"); };
+  $("btnToggle").onclick = () => { running = !running; if (running) { keepAwake(); schedule(); } else clearTimeout(timer); };
+  $("btnNow").onclick = () => { $("panel").classList.remove("open"); setTimeout(() => sendText(newShort(), "manual"), 1500); };
+  $("btnBurst").onclick = () => { $("panel").classList.remove("open"); setTimeout(() => burst(3), 1500); };
+  $("btnClear").onclick = () => { chat.innerHTML = ""; };
+  $("btnCopy").onclick = async () => {
+    try { await navigator.clipboard.writeText(sent.join("\n")); $("btnCopy").textContent = "已複製"; }
+    catch (e) { $("btnCopy").textContent = "複製失敗"; }
+    setTimeout(() => $("btnCopy").textContent = "複製紀錄", 1500);
+  };
+  $("btnSave").onclick = () => {
+    const blob = new Blob([`time\tkind\ttext\n${sent.join("\n")}\n`], { type: "text/plain" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+    a.download = `mockchat-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "")}.txt`; a.click();
+  };
+
+  // ---- 開場：先放幾則歷史訊息當基準 ----
+  applyBg();
+  const seed = () => {
+    const now = new Date(); now.setMinutes(now.getMinutes() - 5);
+    ["오늘 다들 뭐 했어요?", "저는 연습하고 왔어요 ㅎㅎ"].forEach(t => {
+      const b = document.createElement("div"); b.className = "bubble"; b.textContent = t;
+      const row = document.createElement("div"); row.className = "row artist";
+      row.innerHTML = `<div class="avatar">하</div><div class="col"><div class="who"><span class="badge">ARTIST</span><span class="nick"></span></div><div class="line"></div></div>`;
+      row.querySelector(".nick").textContent = cfg.nick;
+      row.querySelector(".line").append(b, Object.assign(document.createElement("span"), { className: "time", textContent: hhmm(now) }));
+      chat.appendChild(row);
+    });
+    lastText = "저는 연습하고 왔어요 ㅎㅎ";
+    scrollBottom();
+  };
+  seed();
+  $("btnStart").onclick = () => { $("start").classList.add("hidden"); running = true; keepAwake(); schedule(); };
+})();
+</script>
+</body>
+</html>
