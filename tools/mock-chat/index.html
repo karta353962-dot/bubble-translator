@@ -315,7 +315,22 @@
   async function keepAwake() {
     try { if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {}
   }
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && running) keepAwake(); });
+  // 在背景時 Safari 會暫停計時器，切回來時累積的訊息會在切換動畫期間一次冒出，
+  // App 會把它們當成「起點畫面上的舊訊息」而不翻譯。所以背景時完全暫停，
+  // 切回前景後先等 RESUME_GRACE 秒（切換動畫結束、App 建好起點）才繼續。
+  const RESUME_GRACE = 8;
+  let resumeTimer = null;
+  document.addEventListener("visibilitychange", () => {
+    if (!running) return;
+    if (document.visibilityState === "hidden") {
+      clearTimeout(timer); clearTimeout(resumeTimer);
+    } else {
+      keepAwake();
+      clearTimeout(resumeTimer);
+      nextAt = Date.now() + RESUME_GRACE * 1000;
+      resumeTimer = setTimeout(schedule, RESUME_GRACE * 1000);
+    }
+  });
 
   // ---- 設定面板 ----
   const bindNum = id => { $(id).value = cfg[id]; $(id).onchange = () => { cfg[id] = +$(id).value; save(); schedule(); }; };
