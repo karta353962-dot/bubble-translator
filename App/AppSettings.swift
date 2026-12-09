@@ -80,6 +80,10 @@ struct AppSettings: Codable, Equatable {
     /// 自設的 AI 請求上限（免費額度保護，超過即改用機翻或暫停）
     var aiPerMinute: Int = 10
     var aiPerDay: Int = 400
+    /// 要求 AI 不要先思考（加快回應）
+    var aiNoThinking = true
+    /// AI 超過幾秒沒回應就先顯示機翻，AI 到了再替換（0 = 關閉）
+    var aiHedgeSeconds: Double = 3
     /// 無法判定左右時仍翻譯，避免漏翻藝人訊息
     var translateUnknownSpeaker = true
     var simulateNetworkFailure = false
@@ -108,6 +112,8 @@ struct AppSettings: Codable, Equatable {
         aiModel = try c.decodeIfPresent(String.self, forKey: .aiModel) ?? d.aiModel
         aiPerMinute = try c.decodeIfPresent(Int.self, forKey: .aiPerMinute) ?? d.aiPerMinute
         aiPerDay = try c.decodeIfPresent(Int.self, forKey: .aiPerDay) ?? d.aiPerDay
+        aiNoThinking = try c.decodeIfPresent(Bool.self, forKey: .aiNoThinking) ?? d.aiNoThinking
+        aiHedgeSeconds = try c.decodeIfPresent(Double.self, forKey: .aiHedgeSeconds) ?? d.aiHedgeSeconds
         translateUnknownSpeaker = try c.decodeIfPresent(Bool.self, forKey: .translateUnknownSpeaker) ?? d.translateUnknownSpeaker
         simulateNetworkFailure = try c.decodeIfPresent(Bool.self, forKey: .simulateNetworkFailure) ?? d.simulateNetworkFailure
         keepAliveAudio = try c.decodeIfPresent(Bool.self, forKey: .keepAliveAudio) ?? d.keepAliveAudio

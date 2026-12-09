@@ -204,6 +204,14 @@ private struct DevConsoleContent: View {
                     Button("刪除金鑰", role: .destructive) { controller.saveAPIKey("") }.font(.footnote)
                 }
             }
+            Toggle("加快回應（要求 AI 不要先思考）", isOn: $controller.settings.aiNoThinking)
+            if controller.settings.strategy == .aiWithFallback {
+                Stepper(controller.settings.aiHedgeSeconds > 0
+                        ? "AI 超過 \(Int(controller.settings.aiHedgeSeconds)) 秒先顯示機翻"
+                        : "AI 太慢時先顯示機翻：關閉",
+                        value: $controller.settings.aiHedgeSeconds, in: 0...8, step: 1)
+                Text("先顯示機翻（標［機翻］），AI 譯文到了會自動換掉。").font(.footnote).foregroundStyle(.secondary)
+            }
             Stepper("每分鐘最多 \(controller.settings.aiPerMinute) 次", value: $controller.settings.aiPerMinute, in: 1...60)
             Stepper("每天最多 \(controller.settings.aiPerDay) 次（今天已用 \(controller.aiUsedToday)）",
                     value: $controller.settings.aiPerDay, in: 10...5000, step: 10)

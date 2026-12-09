@@ -55,4 +55,13 @@ struct OverlayState: Equatable {
         // 保留稍多於顯示數量，切換設定時仍有內容
         if entries.count > 10 { entries.removeFirst(entries.count - 10) }
     }
+
+    /// 把同一則（相同 id）的譯文換掉，例如先顯示的機翻換成較晚到的 AI 譯文。回傳換了幾則。
+    @discardableResult
+    mutating func replace(id: UUID, translated: String) -> Bool {
+        guard let i = entries.firstIndex(where: { $0.id == id }) else { return false }
+        let old = entries[i]
+        entries[i] = OverlayEntry(id: old.id, source: old.source, translated: translated, time: old.time)
+        return true
+    }
 }

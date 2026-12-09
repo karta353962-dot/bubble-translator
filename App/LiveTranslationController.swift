@@ -197,10 +197,12 @@ final class LiveTranslationController: ObservableObject {
         batcher.quietWindow = settings.batchQuietWindow
         batcher.maxWait = settings.batchMaxWait
         router.strategy = settings.strategy
+        router.hedgeAfter = settings.aiHedgeSeconds
         quota.aiLimits = QuotaGuard.Limits(perMinute: settings.aiPerMinute, perDay: settings.aiPerDay)
         aiConfig.value = OpenAICompatibleProvider.Config(
             baseURL: settings.aiBaseURL, model: settings.aiModel.trimmingCharacters(in: .whitespaces),
-            costClass: ProviderPreset.find(settings.aiPresetID).costClass)
+            costClass: ProviderPreset.find(settings.aiPresetID).costClass,
+            reasoningEffort: settings.aiNoThinking ? "none" : nil)
         if settings.keepAliveAudio { keepAlive.start() } else { keepAlive.stop() }
         if !settings.simulateNetworkFailure, !retryPending.isEmpty { scheduleRetry(after: 0.2) }
         render()
@@ -332,9 +334,16 @@ final class LiveTranslationController: ObservableObject {
 
         let router = self.router
         let requestGeneration = generation
+        let imageIDs = Set(batch.filter(\.isImageText).map(\.id))
+        let upgrade: ([TranslatedSegment]) -> Void = { [weak self] late in
+            Task { @MainActor in
+                guard let self, self.generation == requestGeneration else { return }
+                self.upgrade(late, imageIDs: imageIDs)
+            }
+        }
         translateTask = Task { [weak self] in
             do {
-                let results = try await router.translate(request)
+                let results = try await router.translate(request, onUpgrade: upgrade)
                 guard let self, self.generation == requestGeneration else { return }
                 self.didTranslate(batch, results)
             } catch is CancellationError {
@@ -357,6 +366,7 @@ final class LiveTranslationController: ObservableObject {
             return OverlayEntry(id: $0.id, source: $0.source, translated: prefix + $0.translated, time: now)
         })
         let usedFallback = settings.strategy == .aiWithFallback && router.lastEngine == .appleTranslation
+            && !router.lastHedged
         overlay.status = usedFallback ? .waitingFallback : .waiting
         DebugLog.log("translated by \(router.lastEngine?.rawValue ?? "-")\(usedFallback ? "（備援：\(router.lastFallbackReason ?? "")）" : "")")
         render()
@@ -370,6 +380,16 @@ final class LiveTranslationController: ObservableObject {
             }
         }
         drainQueue()
+    }
+
+    /// AI 譯文比機翻晚到：把 PiP 上那幾則的機翻換成 AI 譯文
+    private func upgrade(_ late: [TranslatedSegment], imageIDs: Set<UUID>) {
+        var replaced = 0
+        for s in late where overlay.replace(id: s.id, translated: (imageIDs.contains(s.id) ? "［圖片］" : "") + s.translated) {
+            replaced += 1
+        }
+        DebugLog.log("upgraded \(replaced)/\(late.count) machine translation(s) to AI")
+        if replaced > 0 { render() }
     }
 
     private func didFail(_ batch: [SourceSegment], _ error: Error) {

@@ -1,5 +1,19 @@
 import Foundation
 
+/// 只讓 continuation 被 resume 一次（先到先贏）。
+private final class ResumeOnce<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T, Never>?
+    init(_ continuation: CheckedContinuation<T, Never>) { self.continuation = continuation }
+    func resume(_ value: T) {
+        lock.lock()
+        let c = continuation
+        continuation = nil
+        lock.unlock()
+        c?.resume(returning: value)
+    }
+}
+
 /// 依翻譯策略選擇引擎，套用額度保護、重試與機翻備援（SPEC 2.4.1）。
 ///
 /// AI 為主＋機翻備援：
@@ -29,7 +43,75 @@ final class TranslationRouter {
         providers[provider.id] = provider
     }
 
-    func translate(_ request: TranslationRequest) async throws -> [TranslatedSegment] {
+    /// AI 超過這麼多秒還沒回應，先回傳 Apple 機翻，AI 到了再透過 onUpgrade 替換（0 = 關閉）
+    var hedgeAfter: Double = 3
+    /// 最近一批是「AI 太慢先用機翻」，不是 AI 失敗
+    private(set) var lastHedged = false
+
+    func translate(_ request: TranslationRequest,
+                   onUpgrade: @escaping ([TranslatedSegment]) -> Void = { _ in }) async throws -> [TranslatedSegment] {
+        lastHedged = false
+        if strategy == .aiWithFallback, hedgeAfter > 0, aiSkipReason() == nil {
+            return try await translateHedged(request, onUpgrade: onUpgrade)
+        }
+        return try await translatePlain(request)
+    }
+
+    private func translateHedged(_ request: TranslationRequest,
+                                 onUpgrade: @escaping ([TranslatedSegment]) -> Void) async throws -> [TranslatedSegment] {
+        let aiTask = Task { try await self.run(.openAICompatible, request, retry: true) }
+        let early = await Self.result(of: aiTask, within: hedgeAfter)
+        switch early {
+        case .success(let segments)?:
+            lastEngine = .openAICompatible
+            lastFallbackReason = nil
+            return segments
+        case .failure(let error)?:
+            if error is CancellationError { throw error }
+            if case TranslationError.rateLimited = error { aiPausedUntil = Date().addingTimeInterval(60) }
+            return try await fallback(request, reason: (error as? TranslationError)?.errorDescription
+                                      ?? error.localizedDescription)
+        case nil:
+            // AI 還沒回來：先顯示機翻，AI 之後成功就替換
+            DebugLog.log(String(format: "AI slower than %.1fs → show machine translation first", hedgeAfter))
+            let machine: [TranslatedSegment]
+            do {
+                machine = try await run(.appleTranslation, request, retry: false)
+            } catch {
+                // 機翻也不能用（例如 App 在背景時無法機翻）：改成等 AI
+                DebugLog.log("machine translation unavailable (\(error.localizedDescription)) → wait for AI")
+                let segments = try await aiTask.value
+                lastEngine = .openAICompatible
+                return segments
+            }
+            lastHedged = true
+            Task {
+                switch await aiTask.result {
+                case .success(let segments):
+                    DebugLog.log("AI arrived late → replace machine translation")
+                    onUpgrade(segments)
+                case .failure(let error):
+                    if case TranslationError.rateLimited = error { self.aiPausedUntil = Date().addingTimeInterval(60) }
+                    DebugLog.log("late AI failed, keep machine translation: \(error.localizedDescription)")
+                }
+            }
+            return machine
+        }
+    }
+
+    /// 在時限內取得 task 結果；逾時回傳 nil（task 繼續執行）
+    private static func result<T>(of task: Task<T, Error>, within seconds: Double) async -> Result<T, Error>? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Result<T, Error>?, Never>) in
+            let once = ResumeOnce(continuation)
+            Task { once.resume(await task.result) }
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                once.resume(nil)
+            }
+        }
+    }
+
+    private func translatePlain(_ request: TranslationRequest) async throws -> [TranslatedSegment] {
         switch strategy {
         case .mock:
             return try await run(.mock, request, retry: true)

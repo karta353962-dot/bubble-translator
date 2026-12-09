@@ -7,7 +7,13 @@ final class OpenAICompatibleProvider: TranslationProvider {
         var model: String
         var costClass: CostClass
         var timeout: TimeInterval = 10
+        /// 要求模型不要先「思考」再回答（翻譯短句不需要，思考會讓延遲從 1 秒變 6–8 秒）。
+        /// 送出 OpenAI 相容的 `reasoning_effort`；服務不支援（HTTP 400）時自動改為不送。
+        var reasoningEffort: String?
     }
+
+    /// 服務拒絕 reasoning_effort 後就不再送（本次執行期間）
+    private let reasoningRejected = LockedValue(false)
 
     /// API Key 在 Keychain 的帳戶名稱
     static let keyAccount = "ai.apiKey"
@@ -43,7 +49,7 @@ final class OpenAICompatibleProvider: TranslationProvider {
         if (apiKey ?? "").isEmpty, config.costClass != .free { throw TranslationError.notConfigured("AI 金鑰") }
 
         let prompt = promptBuilder.build(request)
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "model": config.model,
             "temperature": 0.3,
             "messages": [
@@ -51,7 +57,21 @@ final class OpenAICompatibleProvider: TranslationProvider {
                 ["role": "user", "content": prompt.user],
             ],
         ]
+        let sendReasoning = config.reasoningEffort != nil && !reasoningRejected.value
+        if sendReasoning, let effort = config.reasoningEffort { body["reasoning_effort"] = effort }
 
+        do {
+            return try await send(body, url: url, apiKey: apiKey, config: config, request: request)
+        } catch TranslationError.badResponse(let detail) where sendReasoning && detail.hasPrefix("HTTP 400") {
+            reasoningRejected.value = true
+            DebugLog.log("reasoning_effort rejected, retrying without it: \(detail.prefix(160))")
+            body.removeValue(forKey: "reasoning_effort")
+            return try await send(body, url: url, apiKey: apiKey, config: config, request: request)
+        }
+    }
+
+    private func send(_ body: [String: Any], url: URL, apiKey: String?, config: Config,
+                      request: TranslationRequest) async throws -> [TranslatedSegment] {
         var urlRequest = URLRequest(url: url, timeoutInterval: config.timeout)
         urlRequest.httpMethod = "POST"
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
