@@ -31,6 +31,8 @@ struct ParseResult {
     var animatedLinesDropped: Int
     /// ARTIST 標籤、暱稱、頭像字等被排除的行數
     var headerLinesDropped: Int = 0
+    /// 緊貼 PiP 上緣、可能被蓋住一部分而暫緩輸出的氣泡數
+    var occludedBubbles: Int = 0
 }
 
 /// 把 OCR 行組合成聊天氣泡，判斷說話者，並分出「圖片文字」。
@@ -54,7 +56,9 @@ struct ChatParser {
     private static let dateOrCountPattern = try! NSRegularExpression(
         pattern: #"^\s*[\d\s.,:/\-년월일]+\s*$"#)
 
-    mutating func parse(_ lines: [OCRLine], animated: AnimatedGrid?) -> ParseResult {
+    /// - occluder: PiP 懸浮視窗在畫面中的位置。緊貼在它上緣的氣泡可能還有幾行被它蓋住，
+    ///   先不輸出，等訊息往上捲、完整露出後再翻，避免只翻到半則。
+    mutating func parse(_ lines: [OCRLine], animated: AnimatedGrid?, occluder: CGRect? = nil) -> ParseResult {
         var dropped = 0
         let candidates = lines.filter { line in
             if let animated, animated.covers(line.box) { dropped += 1; return false }
@@ -79,7 +83,17 @@ struct ChatParser {
                                           speaker: speaker(for: side), kind: kind))
             }
         }
-        return ParseResult(bubbles: bubbles, animatedLinesDropped: dropped, headerLinesDropped: headerCount)
+        var occluded = 0
+        if let occluder, let typical = typicalLineHeight {
+            bubbles.removeAll { b in
+                let horizontal = b.box.maxX > occluder.minX && b.box.minX < occluder.maxX
+                let touches = b.box.maxY > occluder.minY - typical * 1.5 && b.box.minY < occluder.maxY
+                if horizontal && touches { occluded += 1; return true }
+                return false
+            }
+        }
+        return ParseResult(bubbles: bubbles, animatedLinesDropped: dropped, headerLinesDropped: headerCount,
+                           occludedBubbles: occluded)
     }
 
     // MARK: - 標頭（ARTIST 標籤、暱稱、頭像字）
