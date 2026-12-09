@@ -9,11 +9,13 @@ final class QuotaGuard {
 
     private let defaults = UserDefaults.standard
     private var recent: [ProviderID: [Date]] = [:]
+    /// AI 引擎的上限，由設定頁調整
+    var aiLimits = Limits(perMinute: 10, perDay: 400)
 
     func limits(for provider: ProviderID) -> Limits? {
         switch provider {
         case .mock, .appleTranslation: return nil       // 不限
-        case .openAICompatible: return Limits(perMinute: 10, perDay: 300)
+        case .openAICompatible: return aiLimits
         }
     }
 
@@ -29,6 +31,11 @@ final class QuotaGuard {
         window.append(now)
         recent[provider] = window
         defaults.set(usedToday + 1, forKey: dayKey)
+    }
+
+    func isExhaustedToday(_ provider: ProviderID) -> Bool {
+        guard let limits = limits(for: provider) else { return false }
+        return usedToday(provider) >= limits.perDay
     }
 
     func usedToday(_ provider: ProviderID) -> Int {

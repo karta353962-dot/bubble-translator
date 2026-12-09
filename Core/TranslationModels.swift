@@ -35,6 +35,8 @@ struct TranslatedSegment: Identifiable {
     let id: UUID          // 對應 SourceSegment.id
     let source: String
     let translated: String
+    /// Apple 機翻（備援）產生的譯文，PiP 上標「［機翻］」
+    var isMachine = false
 }
 
 enum CostClass: String, Codable {

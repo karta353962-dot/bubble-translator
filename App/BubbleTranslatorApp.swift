@@ -8,6 +8,8 @@ struct BubbleTranslatorApp: App {
         WindowGroup {
             DevConsoleView()
                 .environmentObject(controller)
+                // 取得 Apple 機翻的 TranslationSession（隱形、常駐）
+                .background(AppleTranslationHost())
         }
     }
 }

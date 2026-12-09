@@ -22,6 +22,11 @@ private struct DevConsoleContent: View {
                 pipSection
                 broadcastSection
                 statusSection
+                engineSection
+                appleSection
+                if controller.settings.strategy != .appleOnly && controller.settings.strategy != .mock {
+                    aiSection
+                }
                 settingsSection
                 captureSection
                 testSection
@@ -119,6 +124,103 @@ private struct DevConsoleContent: View {
         }
     }
 
+    private var engineSection: some View {
+        Section("翻譯引擎") {
+            Picker("翻譯方式", selection: $controller.settings.strategy) {
+                ForEach(TranslationStrategy.allCases) { Text($0.label).tag($0) }
+            }
+            Text(strategyNote).font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private var strategyNote: String {
+        switch controller.settings.strategy {
+        case .aiWithFallback:
+            return "平常用 AI 翻譯；沒設定金鑰、額度用完、被限流或連不上時，自動改用免費的 Apple 機翻，譯文前標「［機翻］」。不會改用其他付費服務。"
+        case .aiOnly: return "只用 AI。額度用完或連不上時暫停翻譯，不會改用機翻。"
+        case .appleOnly: return "只用 iPhone 內建的免費機翻，不需要金鑰，下載語言包後可離線使用。"
+        case .mock: return "測試用：只顯示固定的假翻譯，不會發出任何請求。"
+        }
+    }
+
+    @State private var appleTestResult = ""
+    @State private var aiTestResult = ""
+    @State private var testing = false
+    @State private var keyInput = ""
+
+    private var appleSection: some View {
+        Section("Apple 機翻（免費）") {
+            AppleStatusRow()
+            Button("下載／檢查語言包（韓文 → 繁體中文）") {
+                AppleTranslationBridge.shared.requestDownload()
+            }
+            Button("測試 Apple 機翻") {
+                testing = true
+                Task {
+                    appleTestResult = await controller.testEngine(.appleTranslation)
+                    testing = false
+                }
+            }
+            .disabled(testing)
+            if !appleTestResult.isEmpty { Text(appleTestResult).font(.footnote) }
+        }
+    }
+
+    private var aiSection: some View {
+        Section("AI 翻譯") {
+            Picker("服務", selection: Binding(
+                get: { controller.settings.aiPresetID },
+                set: { controller.applyPreset($0) })) {
+                ForEach(ProviderPreset.all) { Text($0.name).tag($0.id) }
+            }
+            let preset = ProviderPreset.find(controller.settings.aiPresetID)
+            if !preset.keyURL.isEmpty, let url = URL(string: preset.keyURL) {
+                Link("申請金鑰：\(preset.keyURL)", destination: url).font(.footnote)
+            }
+            VStack(alignment: .leading) {
+                Text("網址").font(.footnote)
+                TextField("https://…/v1", text: $controller.settings.aiBaseURL)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .font(.system(size: 13, design: .monospaced))
+            }
+            VStack(alignment: .leading) {
+                Text("模型").font(.footnote)
+                TextField("模型名稱", text: $controller.settings.aiModel)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .font(.system(size: 13, design: .monospaced))
+            }
+            VStack(alignment: .leading) {
+                Text(controller.hasAPIKey ? "金鑰：已儲存（只存在本機鑰匙圈）" : "金鑰：尚未設定").font(.footnote)
+                HStack {
+                    SecureField("貼上金鑰", text: $keyInput)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button("儲存") {
+                        controller.saveAPIKey(keyInput)
+                        keyInput = ""
+                    }
+                    .disabled(keyInput.isEmpty)
+                }
+                if controller.hasAPIKey {
+                    Button("刪除金鑰", role: .destructive) { controller.saveAPIKey("") }.font(.footnote)
+                }
+            }
+            Stepper("每分鐘最多 \(controller.settings.aiPerMinute) 次", value: $controller.settings.aiPerMinute, in: 1...60)
+            Stepper("每天最多 \(controller.settings.aiPerDay) 次（今天已用 \(controller.aiUsedToday)）",
+                    value: $controller.settings.aiPerDay, in: 10...5000, step: 10)
+            Text("請設得比服務的免費額度低一點。超過上限時改用機翻（或暫停），不會自動付費。")
+                .font(.footnote).foregroundStyle(.secondary)
+            Button("測試 AI 翻譯") {
+                testing = true
+                Task {
+                    aiTestResult = await controller.testEngine(.openAICompatible)
+                    testing = false
+                }
+            }
+            .disabled(testing || !controller.aiConfigured)
+            if !aiTestResult.isEmpty { Text(aiTestResult).font(.footnote) }
+        }
+    }
+
     private var settingsSection: some View {
         Section("翻譯設定") {
             Picker("藝人訊息在", selection: $controller.settings.artistSide) {
@@ -129,12 +231,6 @@ private struct DevConsoleContent: View {
                 ForEach(DisplayMode.allCases) { Text($0.label).tag($0) }
             }
             Stepper("顯示最近 \(controller.settings.maxEntries) 則", value: $controller.settings.maxEntries, in: 3...5)
-            Picker("翻譯引擎", selection: $controller.settings.provider) {
-                ForEach(ProviderID.allCases) { p in
-                    Text(p.displayName).tag(p)
-                }
-            }
-            Text("第一階段只會使用模擬翻譯，不會發出任何 API 請求。").font(.footnote).foregroundStyle(.secondary)
             Picker("圖片／貼圖裡的文字", selection: $controller.settings.imageTextPolicy) {
                 ForEach(ImageTextPolicy.allCases) { Text($0.label).tag($0) }
             }
@@ -203,6 +299,17 @@ private struct DevConsoleContent: View {
     private func latencyText(_ m: PipelineMetrics) -> String {
         guard let p50 = m.percentile(0.5), let p90 = m.percentile(0.9) else { return "-" }
         return String(format: "%.0f / %.0f ms（n=%d）", p50, p90, m.latenciesMs.count)
+    }
+}
+
+private struct AppleStatusRow: View {
+    @ObservedObject var bridge = AppleTranslationBridge.shared
+    var body: some View {
+        HStack {
+            Text("語言包").font(.footnote)
+            Spacer()
+            Text(bridge.availability.label).font(.footnote).foregroundStyle(.secondary)
+        }
     }
 }
 

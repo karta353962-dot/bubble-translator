@@ -45,6 +45,9 @@ final class LiveTranslationController: ObservableObject {
     private let router: TranslationRouter
     private let mock = MockProvider()
     private let glossary = ArtistGlossary.load()
+    private let aiConfig = LockedValue(OpenAICompatibleProvider.Config(baseURL: "", model: "", costClass: .paid))
+    private var ai: OpenAICompatibleProvider!
+    private var apple: AppleTranslationProvider!
     private let keepAlive = SilentAudioKeeper()
     private let failureFlag = AtomicFlag()
 
@@ -68,7 +71,15 @@ final class LiveTranslationController: ObservableObject {
 
         mock.simulateFailure = { [failureFlag] in failureFlag.value }
         router.register(mock)
-        router.register(AppleTranslationProvider())
+        let aiConfig = self.aiConfig
+        ai = OpenAICompatibleProvider(promptBuilder: PromptBuilder(glossary: glossary)) { aiConfig.value }
+        apple = AppleTranslationProvider(glossary: glossary) { texts in
+            try await AppleTranslationBridge.shared.translate(texts)
+        }
+        router.register(ai)
+        router.register(apple)
+        let ai = self.ai!
+        router.aiConfigured = { ai.isConfigured }
 
         DebugLog.log("app launch appGroup=\(AppGroup.identifier) available=\(AppGroup.isAvailable)\n\(AppGroup.diagnostics)")
         DispatchQueue.global(qos: .utility).async { VisionOCR.logSupportedLanguages() }
@@ -129,6 +140,45 @@ final class LiveTranslationController: ObservableObject {
         batcher.add(segments)
     }
 
+    // MARK: - AI 設定
+
+    var hasAPIKey: Bool { !(Keychain.read(account: OpenAICompatibleProvider.keyAccount) ?? "").isEmpty }
+    var aiConfigured: Bool { ai.isConfigured }
+    var aiUsedToday: Int { quota.usedToday(.openAICompatible) }
+
+    /// 金鑰只存在 Keychain，不寫入設定或日誌
+    func saveAPIKey(_ key: String) {
+        Keychain.save(key.trimmingCharacters(in: .whitespacesAndNewlines), account: OpenAICompatibleProvider.keyAccount)
+        DebugLog.log("api key \(hasAPIKey ? "saved" : "cleared")")
+        objectWillChange.send()
+    }
+
+    func applyPreset(_ id: String) {
+        let preset = ProviderPreset.find(id)
+        settings.aiPresetID = id
+        if !preset.baseURL.isEmpty { settings.aiBaseURL = preset.baseURL }
+        if !preset.defaultModel.isEmpty { settings.aiModel = preset.defaultModel }
+    }
+
+    /// 設定頁的「測試」按鈕：直接用指定引擎翻一句，不經過備援
+    func testEngine(_ id: ProviderID) async -> String {
+        let segment = SourceSegment(text: "오늘 날씨 진짜 좋다 다들 뭐 해요?", speaker: .artist, observedAt: Date(), mode: .screen)
+        let request = TranslationRequest(segments: [segment], context: [], sourceLanguage: "ko",
+                                         targetLanguage: "zh-Hant", mode: .screen, artistProfileID: glossary.artistId)
+        let provider: TranslationProvider = id == .appleTranslation ? apple : ai
+        let start = Date()
+        do {
+            if id == .openAICompatible { try quota.consume(.openAICompatible) }
+            let result = try await provider.translate(request)
+            let ms = Date().timeIntervalSince(start) * 1000
+            DebugLog.log(String(format: "test %@ ok %.0fms", id.rawValue, ms))
+            return String(format: "✓ %@（%.1f 秒）", result.first?.translated ?? "", ms / 1000)
+        } catch {
+            DebugLog.log("test \(id.rawValue) failed: \(error.localizedDescription)")
+            return "✗ " + ((error as? TranslationError)?.errorDescription ?? error.localizedDescription)
+        }
+    }
+
     var isExtensionAlive: Bool {
         guard let s = extensionStats else { return false }
         return Date().timeIntervalSince1970 - s.heartbeat < 6
@@ -146,8 +196,11 @@ final class LiveTranslationController: ObservableObject {
         failureFlag.value = settings.simulateNetworkFailure
         batcher.quietWindow = settings.batchQuietWindow
         batcher.maxWait = settings.batchMaxWait
-        // 第一階段只允許 Mock，避免任何付費請求
-        router.selected = ProviderID.phaseOneEnabled.contains(settings.provider) ? settings.provider : .mock
+        router.strategy = settings.strategy
+        quota.aiLimits = QuotaGuard.Limits(perMinute: settings.aiPerMinute, perDay: settings.aiPerDay)
+        aiConfig.value = OpenAICompatibleProvider.Config(
+            baseURL: settings.aiBaseURL, model: settings.aiModel.trimmingCharacters(in: .whitespaces),
+            costClass: ProviderPreset.find(settings.aiPresetID).costClass)
         if settings.keepAliveAudio { keepAlive.start() } else { keepAlive.stop() }
         if !settings.simulateNetworkFailure, !retryPending.isEmpty { scheduleRetry(after: 0.2) }
         render()
@@ -275,7 +328,7 @@ final class LiveTranslationController: ObservableObject {
         let request = TranslationRequest(segments: batch, context: context.context(), sourceLanguage: "ko",
                                          targetLanguage: "zh-Hant", mode: .screen,
                                          artistProfileID: glossary.artistId)
-        DebugLog.log("translate request #\(metrics.translationRequests) segments=\(batch.count) context=\(request.context.count) provider=\(router.selected.rawValue)")
+        DebugLog.log("translate request #\(metrics.translationRequests) segments=\(batch.count) context=\(request.context.count) strategy=\(router.strategy.rawValue)")
 
         let router = self.router
         let requestGeneration = generation
@@ -299,10 +352,13 @@ final class LiveTranslationController: ObservableObject {
         let now = Date()
         let imageIDs = Set(batch.filter(\.isImageText).map(\.id))
         overlay.append(results.map {
-            let prefix = imageIDs.contains($0.id) ? "［圖片］" : ""
+            let prefix = ($0.isMachine && settings.strategy != .appleOnly ? "［機翻］" : "")
+                + (imageIDs.contains($0.id) ? "［圖片］" : "")
             return OverlayEntry(id: $0.id, source: $0.source, translated: prefix + $0.translated, time: now)
         })
-        overlay.status = .waiting
+        let usedFallback = settings.strategy == .aiWithFallback && router.lastEngine == .appleTranslation
+        overlay.status = usedFallback ? .waitingFallback : .waiting
+        DebugLog.log("translated by \(router.lastEngine?.rawValue ?? "-")\(usedFallback ? "（備援：\(router.lastFallbackReason ?? "")）" : "")")
         render()
 
         for segment in batch {

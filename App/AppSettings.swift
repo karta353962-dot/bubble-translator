@@ -73,7 +73,13 @@ struct AppSettings: Codable, Equatable {
     var artistSide: ChatSide = .left
     var displayMode: DisplayMode = .chineseOnly
     var maxEntries: Int = 4
-    var provider: ProviderID = .mock
+    var strategy: TranslationStrategy = .aiWithFallback
+    var aiPresetID: String = "gemini"
+    var aiBaseURL: String = ProviderPreset.find("gemini").baseURL
+    var aiModel: String = ProviderPreset.find("gemini").defaultModel
+    /// 自設的 AI 請求上限（免費額度保護，超過即改用機翻或暫停）
+    var aiPerMinute: Int = 10
+    var aiPerDay: Int = 400
     /// 無法判定左右時仍翻譯，避免漏翻藝人訊息
     var translateUnknownSpeaker = true
     var simulateNetworkFailure = false
@@ -96,7 +102,12 @@ struct AppSettings: Codable, Equatable {
         artistSide = try c.decodeIfPresent(ChatSide.self, forKey: .artistSide) ?? d.artistSide
         displayMode = try c.decodeIfPresent(DisplayMode.self, forKey: .displayMode) ?? d.displayMode
         maxEntries = try c.decodeIfPresent(Int.self, forKey: .maxEntries) ?? d.maxEntries
-        provider = try c.decodeIfPresent(ProviderID.self, forKey: .provider) ?? d.provider
+        strategy = try c.decodeIfPresent(TranslationStrategy.self, forKey: .strategy) ?? d.strategy
+        aiPresetID = try c.decodeIfPresent(String.self, forKey: .aiPresetID) ?? d.aiPresetID
+        aiBaseURL = try c.decodeIfPresent(String.self, forKey: .aiBaseURL) ?? d.aiBaseURL
+        aiModel = try c.decodeIfPresent(String.self, forKey: .aiModel) ?? d.aiModel
+        aiPerMinute = try c.decodeIfPresent(Int.self, forKey: .aiPerMinute) ?? d.aiPerMinute
+        aiPerDay = try c.decodeIfPresent(Int.self, forKey: .aiPerDay) ?? d.aiPerDay
         translateUnknownSpeaker = try c.decodeIfPresent(Bool.self, forKey: .translateUnknownSpeaker) ?? d.translateUnknownSpeaker
         simulateNetworkFailure = try c.decodeIfPresent(Bool.self, forKey: .simulateNetworkFailure) ?? d.simulateNetworkFailure
         keepAliveAudio = try c.decodeIfPresent(Bool.self, forKey: .keepAliveAudio) ?? d.keepAliveAudio
@@ -114,6 +125,17 @@ struct AppSettings: Codable, Equatable {
         if let data = try? JSONEncoder().encode(self) {
             UserDefaults.standard.set(data, forKey: Self.key)
         }
+    }
+}
+
+/// 跨執行緒讀寫的值。
+final class LockedValue<T> {
+    private let lock = NSLock()
+    private var stored: T
+    init(_ value: T) { stored = value }
+    var value: T {
+        get { lock.lock(); defer { lock.unlock() }; return stored }
+        set { lock.lock(); stored = newValue; lock.unlock() }
     }
 }
 
