@@ -121,6 +121,7 @@ private struct DevConsoleContent: View {
             row("捲動略過 / 重設 / 遮蔽 PiP", "\(m.scrolledFrames) / \(m.resets) / \(m.overlayMaskedFrames)")
             row("動畫區略過文字 / 圖片文字略過", "\(m.animatedLinesDropped) / \(m.imageTextSkipped)")
             row("延遲 P50 / P90", latencyText(m))
+            row("譯文來源 AI / 先機翻後換 AI / 只有機翻", "\(m.aiDirect) / \(m.aiUpgraded) / \(m.machineOnly)")
         }
     }
 

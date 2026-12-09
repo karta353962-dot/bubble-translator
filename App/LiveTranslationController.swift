@@ -13,6 +13,10 @@ struct PipelineMetrics {
     var forcedFrames = 0
     var animatedLinesDropped = 0
     var imageTextSkipped = 0
+    /// 每則最後顯示的譯文來源：AI 直接翻好／先機翻後換成 AI／只有機翻
+    var aiDirect = 0
+    var aiUpgraded = 0
+    var machineOnly = 0
     var lastOutcome = "-"
     var latenciesMs: [Double] = []
 
@@ -367,6 +371,8 @@ final class LiveTranslationController: ObservableObject {
         })
         let usedFallback = settings.strategy == .aiWithFallback && router.lastEngine == .appleTranslation
             && !router.lastHedged
+        if router.lastEngine == .openAICompatible { metrics.aiDirect += results.count }
+        if router.lastEngine == .appleTranslation { metrics.machineOnly += results.count }
         overlay.status = usedFallback ? .waitingFallback : .waiting
         DebugLog.log("translated by \(router.lastEngine?.rawValue ?? "-")\(usedFallback ? "（備援：\(router.lastFallbackReason ?? "")）" : "")")
         render()
@@ -388,6 +394,8 @@ final class LiveTranslationController: ObservableObject {
         for s in late where overlay.replace(id: s.id, translated: (imageIDs.contains(s.id) ? "［圖片］" : "") + s.translated) {
             replaced += 1
         }
+        metrics.aiUpgraded += late.count
+        metrics.machineOnly = max(0, metrics.machineOnly - late.count)
         DebugLog.log("upgraded \(replaced)/\(late.count) machine translation(s) to AI")
         if replaced > 0 { render() }
     }
