@@ -82,7 +82,7 @@ iOS「追星 AI 即時翻譯助手」第一階段技術驗證版：手動啟動�
 
 - 公司電腦已安裝 Git（winget），並以 Git Credential Manager 登入 GitHub。
 - commit 使用 GitHub noreply email：`karta353962-dot@users.noreply.github.com`。
-- 免費 Apple ID：側載的 App **每 7 天到期**，需用 Sideloadly 重新安裝；同時最多 3 個側載 App，本 App（含廣播擴充）佔 2 個。建議固定在同一台電腦安裝。
+- 免費 Apple ID：側載的 App **每 7 天到期**，需用 AltServer 重新安裝（Sideloadly 不會註冊 App Group，不能用）；同時最多 3 個側載 App，本 App（含廣播擴充）佔 2 個。建議固定在同一台電腦安裝。
 - 參考 App（Ido 愛的翻譯機、浮光翻譯、Akari、透鏡翻譯 Loupe、LiveCaption）在網路上查不到可確認的商店頁面；需要使用者提供 App Store 連結才能補充研究。
 
 ## 8. 進度紀錄
