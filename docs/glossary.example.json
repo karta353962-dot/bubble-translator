@@ -1,0 +1,10 @@
+{
+  "artistId": "example-artist",
+  "artistName": "（藝人中文名）",
+  "fanName": "（粉絲名）",
+  "terms": [
+    { "ko": "오빠", "zh": "哥哥", "note": "保留親暱語氣" },
+    { "ko": "컴백", "zh": "回歸" },
+    { "ko": "버블", "zh": "Bubble" }
+  ]
+}

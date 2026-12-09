@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>追星翻譯｜流程示意預覽</title>
+<style>
+  :root { --bg:#f4f4f6; --panel:#fff; --line:#e3e3e8; --text:#1c1c1e; --muted:#6e6e73; --accent:#5b5bd6; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:14px 20px; border-bottom:1px solid var(--line); background:var(--panel); }
+  header h1 { font-size:17px; margin:0 0 4px; }
+  header p { margin:0; font-size:13px; color:var(--muted); }
+  .wrap { display:flex; gap:24px; padding:20px; flex-wrap:wrap; align-items:flex-start; }
+
+  /* 手機 */
+  .phone { width:340px; height:700px; border-radius:44px; background:#111; padding:12px; position:relative; flex:none; box-shadow:0 10px 30px rgba(0,0,0,.18); }
+  .screen { width:100%; height:100%; border-radius:34px; overflow:hidden; background:#fafafa; position:relative; display:flex; flex-direction:column; }
+  .statusbar { height:34px; display:flex; justify-content:space-between; align-items:center; padding:0 22px; font-size:12px; font-weight:600; background:#fff; }
+  .rec { background:#ff3b30; color:#fff; border-radius:10px; padding:1px 8px; font-size:11px; }
+  .chathead { height:48px; display:flex; align-items:center; gap:10px; padding:0 14px; border-bottom:1px solid #eee; background:#fff; }
+  .avatar { width:30px; height:30px; border-radius:50%; background:linear-gradient(135deg,#ffb3c7,#b3c7ff); flex:none; }
+  .chathead b { font-size:14px; }
+  .chat { flex:1; overflow:hidden; padding:10px 12px; display:flex; flex-direction:column; justify-content:flex-end; gap:8px; }
+  .msg { max-width:76%; padding:8px 11px; border-radius:16px; font-size:14px; line-height:1.35; word-break:break-word; }
+  .msg.left { align-self:flex-start; background:#fff; border:1px solid #ececf0; border-top-left-radius:4px; }
+  .msg.right { align-self:flex-end; background:#d9e6ff; border-top-right-radius:4px; }
+  .msg.fresh { animation: pop .35s ease-out; }
+  .sticker { align-self:flex-start; font-size:54px; line-height:1; padding:2px 4px; }
+  .sticker.anim { animation: wiggle .5s ease-in-out infinite; position:relative; }
+  .sticker.anim::after { content:"動態"; position:absolute; right:-30px; top:4px; font-size:10px; background:#ffe7a3; color:#7a5b00; border-radius:6px; padding:1px 5px; }
+  @keyframes wiggle { 0%,100% { transform:rotate(-8deg) scale(1) } 50% { transform:rotate(8deg) scale(1.12) } }
+  .imgcard { align-self:flex-start; width:68%; background:linear-gradient(160deg,#fdf1f5,#eef1ff); border:1px solid #e6e1ee; border-radius:14px; padding:12px 12px 14px; font-size:10.5px; line-height:1.55; color:#444; }
+  .imgcard b { display:block; font-size:12px; margin-bottom:2px; }
+  .imgcard .tag { font-size:9px; color:#999; margin-top:6px; }
+  @keyframes pop { from { transform:scale(.9); opacity:.2 } to { transform:scale(1); opacity:1 } }
+  .inputbar { height:54px; border-top:1px solid #eee; background:#fff; display:flex; align-items:center; padding:0 12px; gap:8px; }
+  .inputbar input { flex:1; height:34px; border-radius:17px; border:1px solid #ddd; padding:0 12px; font-size:13px; }
+  .inputbar button { height:34px; border:none; border-radius:17px; padding:0 12px; background:var(--accent); color:#fff; font-size:13px; cursor:pointer; }
+  .scrollhint { position:absolute; top:96px; left:50%; transform:translateX(-50%); background:rgba(0,0,0,.65); color:#fff; font-size:11px; padding:3px 10px; border-radius:10px; display:none; }
+  .roi { position:absolute; left:12px; right:12px; top:94px; bottom:66px; border:2px dashed rgba(91,91,214,.55); border-radius:6px; pointer-events:none; display:none; }
+  .roi span { position:absolute; top:-18px; left:0; font-size:10px; color:var(--accent); background:#fff; padding:0 4px; }
+
+  /* PiP */
+  .pip { position:absolute; width:224px; height:126px; left:20px; top:120px; border-radius:12px; overflow:hidden; box-shadow:0 8px 24px rgba(0,0,0,.35); cursor:grab; z-index:5; background:#121212; transition: width .25s, height .25s; }
+  .pip:active { cursor:grabbing; }
+  .pip .frame { position:absolute; inset:0; border:2.5px solid #ff00ff; border-radius:12px; padding:5px 7px; display:flex; flex-direction:column; }
+  .pip .st { font-size:var(--st, 8px); font-weight:600; margin-bottom:3px; flex:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .pip .entries { flex:1; display:flex; flex-direction:column; justify-content:flex-end; overflow:hidden; }
+  .pip .e { padding:3px 0; border-top:1px solid rgba(255,255,255,.12); }
+  .pip .e:first-child { border-top:none; }
+  .pip .ko { color:#9e9e9e; font-size:var(--ko, 9px); line-height:1.3; }
+  .pip .zh { color:#fff; font-size:var(--zh, 12px); line-height:1.3; }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:9px; overflow:hidden; }
+  .seg button { border:none; background:#fafafe; padding:5px 10px; font-size:12.5px; cursor:pointer; border-left:1px solid var(--line); }
+  .seg button:first-child { border-left:none; }
+  .seg button.on { background:var(--accent); color:#fff; }
+  .pip .e.old .zh, .pip .e.old .ko { opacity:.7; }
+  .pip .empty { color:#8a8a8a; font-size:11px; margin-top:16px; }
+
+  /* 控制台 */
+  .panel { flex:1; min-width:320px; max-width:560px; display:flex; flex-direction:column; gap:14px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px 16px; }
+  .card h2 { font-size:13px; margin:0 0 10px; color:var(--muted); font-weight:600; letter-spacing:.02em; }
+  .btns { display:flex; flex-wrap:wrap; gap:8px; }
+  .btns button { border:1px solid var(--line); background:#fafafe; border-radius:10px; padding:7px 11px; font-size:13px; cursor:pointer; }
+  .btns button:hover { border-color:var(--accent); }
+  .btns button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:10px; font-size:13px; padding:4px 0; }
+  .row select { font-size:13px; padding:3px 6px; border-radius:8px; border:1px solid var(--line); }
+  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  .stat { background:#f7f7fa; border-radius:10px; padding:8px 10px; }
+  .stat .v { font-size:20px; font-weight:700; font-variant-numeric: tabular-nums; }
+  .stat .k { font-size:11px; color:var(--muted); }
+  .flow { display:flex; flex-wrap:wrap; gap:4px; align-items:center; font-size:11.5px; }
+  .flow .s { padding:4px 8px; border-radius:8px; background:#f0f0f4; color:var(--muted); transition:all .2s; }
+  .flow .s.on { background:var(--accent); color:#fff; }
+  .flow .arr { color:#bbb; }
+  .log { font-family: ui-monospace, Consolas, monospace; font-size:11px; height:190px; overflow:auto; background:#16161a; color:#d6d6de; border-radius:10px; padding:8px 10px; }
+  .log div { white-space:pre-wrap; }
+  .log .new { color:#7ee787; } .log .skip { color:#8b949e; } .log .err { color:#ffa657; } .log .api { color:#79c0ff; }
+  .note { font-size:12px; color:var(--muted); line-height:1.5; }
+  label.sw { display:flex; align-items:center; gap:6px; cursor:pointer; }
+</style>
+</head>
+<body>
+<header>
+  <h1>追星翻譯｜流程示意預覽（網頁模擬，非實機）</h1>
+  <p>用網頁重現第一階段的偵測、去重、批次、模擬翻譯和 PiP 顯示邏輯。真正的螢幕擷取、Vision OCR 和 PiP 仍需在 iPhone 上驗證。左側懸浮視窗可以拖曳。</p>
+</header>
+
+<div class="wrap">
+  <div class="phone">
+    <div class="screen" id="screen">
+      <div class="statusbar"><span id="clock">9:41</span><span class="rec" id="rec">● 廣播中</span><span>100%</span></div>
+      <div class="chathead"><div class="avatar"></div><b>藝人（示意聊天室）</b></div>
+      <div class="chat" id="chat"></div>
+      <div class="inputbar">
+        <input id="myInput" placeholder="輸入你的回覆…" value="今天也辛苦了!">
+        <button id="sendBtn">送出</button>
+      </div>
+      <div class="scrollhint" id="scrollHint">正在查看較舊訊息</div>
+      <div class="roi" id="roi"><span>偵測範圍（ROI）</span></div>
+      <div class="pip" id="pip"><div class="frame"><div class="st" id="pipStatus"></div><div class="entries" id="pipEntries"></div></div></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="card">
+      <h2>模擬藝人與操作</h2>
+      <div class="btns">
+        <button class="primary" id="b1">藝人傳 1 則</button>
+        <button id="b3">藝人連續傳 3 則</button>
+        <button id="bSame">藝人重複傳相同內容</button>
+        <button id="bUp">往上捲動</button>
+        <button id="bDown">捲回最新</button>
+        <button id="bIdle">靜止 5 分鐘（快轉）</button>
+      </div>
+      <div class="btns" style="margin-top:8px">
+        <button id="bSticker">傳靜態貼圖</button>
+        <button id="bAnim">傳動態貼圖</button>
+        <button id="bImg">傳有文字的圖片（公告）</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>懸浮框（形狀、字級、大小）</h2>
+      <div class="row"><span>形狀</span>
+        <span class="seg" id="segShape"><button data-v="wide" class="on">橫式 16:9</button><button data-v="standard">4:3</button><button data-v="portrait">直式 3:4</button></span></div>
+      <div class="row"><span>字級</span>
+        <span class="seg" id="segFont"><button data-v="0.85">小</button><button data-v="1" class="on">中</button><button data-v="1.25">大</button></span></div>
+      <div class="row"><span>模擬兩指縮放（系統控制）</span>
+        <span class="seg" id="segSize"><button data-v="small">小</button><button data-v="medium" class="on">中</button><button data-v="large">大</button></span></div>
+      <p class="note" style="margin:6px 0 0">字的大小以「螢幕上實際看到的大小」為準：懸浮框縮小時字不會跟著縮小，而是自動減少顯示則數；放大時顯示更多則（上限為「顯示最近幾則」）。</p>
+    </div>
+
+    <div class="card">
+      <h2>設定</h2>
+      <div class="row"><label class="sw"><input type="checkbox" id="enabled" checked> 即時翻譯（關閉 = 停止擷取與請求）</label></div>
+      <div class="row"><label class="sw"><input type="checkbox" id="fail"> 模擬網路中斷</label></div>
+      <div class="row"><label class="sw"><input type="checkbox" id="showRoi"> 顯示偵測範圍（ROI）</label></div>
+      <div class="row"><span>顯示方式</span>
+        <select id="mode"><option value="zh">只顯示中文</option><option value="bi">中韓對照</option></select></div>
+      <div class="row"><span>顯示最近幾則</span>
+        <select id="maxE"><option>3</option><option selected>4</option><option>5</option></select></div>
+      <div class="row"><span>圖片／貼圖裡的文字</span>
+        <select id="imgPolicy"><option value="merge">合併成一則翻譯</option><option value="skip">略過</option><option value="translate">逐行翻譯</option></select></div>
+      <div class="row"><label class="sw"><input type="checkbox" id="noFix"> 對照組：修正前（不排除動畫區、沒有最長等待保底）</label></div>
+      <div class="row"><span>譯文內容</span>
+        <select id="style"><option value="sample">範例譯文（示意最終效果）</option><option value="mock">Mock 格式（第一階段實際輸出）</option></select></div>
+    </div>
+
+    <div class="card">
+      <h2>處理流程</h2>
+      <div class="flow" id="flow">
+        <span class="s" data-k="diff">畫面變化</span><span class="arr">→</span>
+        <span class="s" data-k="stable">等待穩定</span><span class="arr">→</span>
+        <span class="s" data-k="ocr">OCR</span><span class="arr">→</span>
+        <span class="s" data-k="dedup">去重</span><span class="arr">→</span>
+        <span class="s" data-k="batch">批次</span><span class="arr">→</span>
+        <span class="s" data-k="api">翻譯</span><span class="arr">→</span>
+        <span class="s" data-k="pip">PiP</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>計數器</h2>
+      <div class="stats">
+        <div class="stat"><div class="v" id="cOcr">0</div><div class="k">OCR 次數</div></div>
+        <div class="stat"><div class="v" id="cNew">0</div><div class="k">新訊息</div></div>
+        <div class="stat"><div class="v" id="cReq">0</div><div class="k">翻譯請求</div></div>
+        <div class="stat"><div class="v" id="cSkip">0</div><div class="k">略過（捲動、自己的訊息、無變化）</div></div>
+        <div class="stat"><div class="v" id="cFail">0</div><div class="k">失敗</div></div>
+        <div class="stat"><div class="v" id="cLat">-</div><div class="k">上次延遲（模擬）</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>日誌</h2>
+      <div class="log" id="log"></div>
+    </div>
+
+    <p class="note">說明：這個預覽用的是 App 裡同樣的規則，包括靜止判定、序列對齊去重、批次規則（最後一則後等 1.2 秒，最多等 3 秒）、失敗後合併重送，以及停止後丟棄已送出的請求。延遲數字是模擬值，不代表實機效能。</p>
+  </div>
+</div>
+
+<script>
+(() => {
+  // ---------- 範例資料 ----------
+  const SAMPLES = [
+    ["오늘 너무 보고 싶었어", "今天好想你喔"],
+    ["밥 먹었어?", "吃飯了沒？"],
+    ["연습 끝나고 지금 집 가는 중", "練習結束，現在在回家的路上"],
+    ["곧 컴백이야!! 기대해줘", "快要回歸了！！要期待喔"],
+    ["오늘 날씨 진짜 좋다 ☀️", "今天天氣真的好好 ☀️"],
+    ["다들 잘 자 내 꿈 꿔", "大家晚安，要夢到我喔"],
+    ["ㅋㅋㅋㅋ 귀여워", "哈哈哈哈好可愛"],
+    ["보고 싶다", "好想見你們"],
+  ];
+  const SAME = ["사랑해 💕", "我愛你們 💕"];
+  const IMG_LINES = [["공지", "公告"], ["이번 주 토요일 팬미팅", "本週六粉絲見面會"], ["많이 와주세요", "請大家多多來參加"]];
+  const dict = Object.fromEntries([...SAMPLES, SAME, ...IMG_LINES]);
+  const STICKERS = ["🐰", "🐻", "🍓", "🎉"];
+  let stickerIdx = 0;
+  let sampleIdx = 0;
+
+  // ---------- 狀態 ----------
+  const chat = [
+    { side: "left", text: "안녕 얘들아" },
+    { side: "left", text: "오늘 뭐 했어?" },
+    { side: "right", text: "오빠 보고 싶었어요!" },
+    { side: "left", text: "나도 ㅎㅎ" },
+  ];
+  let scrollBack = 0;          // 往上捲了幾則
+  const VISIBLE = 7;           // 畫面可見則數
+  let history = [];            // 去重歷史
+  let pip = { status: "waiting", entries: [] };
+  let counters = { ocr: 0, newm: 0, req: 0, skip: 0, fail: 0 };
+  let generation = 0, inFlight = false, queued = [], retryPending = [], mockN = 0;
+  let stableTimer = null, batch = [], batchFirst = 0, batchTimer = null, retryTimer = null;
+  const capturedAt = new Map();
+
+  const $ = id => document.getElementById(id);
+  const enabled = () => $("enabled").checked;
+
+  // ---------- 日誌與流程燈號 ----------
+  function log(msg, cls = "") {
+    const d = document.createElement("div");
+    const t = new Date();
+    d.textContent = `${t.toLocaleTimeString("zh-TW", { hour12: false })}.${String(t.getMilliseconds()).padStart(3, "0")}  ${msg}`;
+    if (cls) d.className = cls;
+    $("log").appendChild(d);
+    $("log").scrollTop = $("log").scrollHeight;
+  }
+  function flash(k) {
+    const el = document.querySelector(`.flow .s[data-k="${k}"]`);
+    el.classList.add("on");
+    setTimeout(() => el.classList.remove("on"), 450);
+  }
+  function updateCounters() {
+    $("cOcr").textContent = counters.ocr;
+    $("cNew").textContent = counters.newm;
+    $("cReq").textContent = counters.req;
+    $("cSkip").textContent = counters.skip;
+    $("cFail").textContent = counters.fail;
+  }
+
+  // ---------- 聊天畫面 ----------
+  function visibleMessages() {
+    const end = chat.length - scrollBack;
+    return chat.slice(Math.max(0, end - VISIBLE), end);
+  }
+  function renderChat(freshIndex = -1) {
+    const box = $("chat");
+    box.innerHTML = "";
+    const end = chat.length - scrollBack;
+    const start = Math.max(0, end - VISIBLE);
+    visibleMessages().forEach((m, i) => {
+      const d = document.createElement("div");
+      const fresh = start + i === freshIndex ? " fresh" : "";
+      if (m.type === "sticker" || m.type === "anim") {
+        d.className = "sticker" + (m.type === "anim" ? " anim" : "") + fresh;
+        d.textContent = m.emoji;
+      } else if (m.type === "image") {
+        d.className = "imgcard" + fresh;
+        d.innerHTML = `<b></b><div></div><div></div><div class="tag">（圖片）</div>`;
+        d.children[0].textContent = m.lines[0];
+        d.children[1].textContent = m.lines[1];
+        d.children[2].textContent = m.lines[2];
+      } else {
+        d.className = `msg ${m.side}` + fresh;
+        d.textContent = m.text;
+      }
+      box.appendChild(d);
+    });
+    $("scrollHint").style.display = scrollBack > 0 ? "block" : "none";
+  }
+
+  // ---------- 擴充程式：變化 → 等待穩定 → 輸出影格 ----------
+  let animLearned = false;
+  const animVisible = () => visibleMessages().some(m => m.type === "anim");
+
+  function screenChanged(reason) {
+    if (!enabled()) return;
+    flash("diff");
+    clearTimeout(stableTimer);
+    if (animVisible()) {
+      if ($("noFix").checked) {
+        log(`畫面變化（${reason}）→ 但動態貼圖一直在動，永遠等不到「靜止」→ 沒有辨識（修正前的問題）`, "err");
+        return;
+      }
+      if (!animLearned) {
+        log(`畫面變化（${reason}）→ 有一塊區域持續在動，約 1.4 秒後標記為「動畫區」並排除`, "skip");
+        stableTimer = setTimeout(() => {
+          animLearned = true;
+          log("  已標記動畫區（動態貼圖）→ 判斷是否靜止時不計入", "new");
+          flash("stable"); processFrame();
+        }, 1400 + 700);
+        return;
+      }
+      log(`畫面變化（${reason}）→ 排除動畫區後等待穩定`, "skip");
+    } else {
+      animLearned = false;
+      log(`畫面變化（${reason}）→ 等待畫面穩定`, "skip");
+    }
+    stableTimer = setTimeout(() => { flash("stable"); processFrame(); }, 700);
+  }
+
+  // ---------- 主 App：OCR → 解析 → 去重 ----------
+  const norm = s => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "") || s.trim();
+  const same = (a, b) => a.kind === b.kind && a.side === b.side && norm(a.text) === norm(b.text);
+
+  function dedup(screen) {
+    if (!history.length) { history = screen.slice(); return { kind: "baseline", n: screen.length }; }
+    let best = null;
+    screen.forEach((s, i) => history.forEach((h, hi) => {
+      if (!same(s, h)) return;
+      let run = 1;
+      while (i - run >= 0 && hi - run >= 0 && same(screen[i - run], history[hi - run])) run++;
+      if (!best || run > best.run || (run === best.run && hi > best.h) || (run === best.run && hi === best.h && i > best.i))
+        best = { i, h: hi, run };
+    }));
+    if (!best) { history = screen.slice(); return { kind: "reset", n: screen.length }; }
+    const tail = screen.slice(best.i + 1);
+    if (best.h === history.length - 1) {
+      if (!tail.length) return { kind: "unchanged" };
+      history.push(...tail);
+      return { kind: "new", msgs: tail };
+    }
+    return { kind: "scrolled" };
+  }
+
+  function processFrame() {
+    const t0 = performance.now();
+    counters.ocr++; flash("ocr");
+    // OCR：貼圖沒有文字 → 不會出現；動畫區裡的文字 → 略過；圖片裡的小字 → 圖片文字
+    const vis = visibleMessages();
+    const stickers = vis.filter(m => m.type === "sticker" || m.type === "anim").length;
+    const screen = vis.filter(m => m.type !== "sticker" && m.type !== "anim").map(m => m.type === "image"
+      ? { side: m.side, kind: "img", text: m.lines.join(" "), lines: m.lines }
+      : { side: m.side, kind: "text", text: m.text });
+    if (stickers) log(`  畫面上有 ${stickers} 張貼圖：沒有文字，不列入訊息`, "skip");
+    const r = dedup(screen);
+    flash("dedup");
+    const label = { baseline: `建立基準（${r.n} 則，不翻譯既有內容）`, reset: `重設基準（${r.n} 則）`,
+                    unchanged: "沒有新訊息", scrolled: "判定為捲動 → 不翻譯", new: `新訊息 ${r.msgs?.length} 則` }[r.kind];
+    log(`OCR 第 ${counters.ocr} 次：畫面 ${screen.length} 則 → ${label}`, r.kind === "new" ? "new" : "skip");
+    if (r.kind === "scrolled" || r.kind === "unchanged") counters.skip++;
+    if (r.kind === "new") {
+      counters.newm += r.msgs.length;
+      const artist = r.msgs.filter(m => m.side === "left");
+      const mine = r.msgs.length - artist.length;
+      if (mine) { counters.skip += mine; log(`  略過你自己的訊息 ${mine} 則（只當上下文）`, "skip"); }
+      const policy = $("imgPolicy").value;
+      const segs = [];
+      artist.forEach(m => {
+        if (m.kind !== "img") { segs.push(m); return; }
+        if (policy === "skip") { counters.skip++; log("  圖片文字：設定為略過", "skip"); return; }
+        if (policy === "merge") { segs.push({ ...m, img: true }); log("  圖片文字：合併成一則", "skip"); return; }
+        m.lines.forEach(l => segs.push({ side: m.side, kind: "img", text: l, img: true }));
+        log(`  圖片文字：逐行翻譯（${m.lines.length} 行）`, "skip");
+      });
+      segs.forEach(m => { m.id = Math.random(); capturedAt.set(m.id, t0 - 1100); });
+      if (segs.length) addToBatch(segs);
+    }
+    updateCounters();
+  }
+
+  // ---------- 批次 ----------
+  function addToBatch(msgs) {
+    flash("batch");
+    if (!batch.length) batchFirst = performance.now();
+    batch.push(...msgs);
+    const elapsed = (performance.now() - batchFirst) / 1000;
+    const delay = Math.max(0, Math.min(1.2, 3.0 - elapsed));
+    log(`  加入批次（目前 ${batch.length} 則），${delay.toFixed(1)} 秒內沒有新訊息就送出`);
+    clearTimeout(batchTimer);
+    batchTimer = setTimeout(() => { const b = batch; batch = []; translate(b); }, delay * 1000);
+  }
+
+  // ---------- 翻譯（Mock）----------
+  function translate(newSegs) {
+    if (inFlight) { queued.push(...newSegs); return; }
+    const segs = [...retryPending, ...newSegs];
+    retryPending = [];
+    if (!segs.length) return;
+    inFlight = true; counters.req++; updateCounters(); flash("api");
+    setPip("translating");
+    const gen = generation;
+    log(`翻譯請求 #${counters.req}：${segs.length} 則一起送出`, "api");
+    setTimeout(() => {
+      if (gen !== generation) { log("  停止後回來的結果已丟棄", "skip"); return; }
+      inFlight = false;
+      if ($("fail").checked) {
+        counters.fail++;
+        retryPending = [...segs, ...retryPending, ...queued]; queued = [];
+        setPip("error");
+        log(`  失敗：模擬網路中斷，${retryPending.length} 則等網路恢復後一起重送`, "err");
+        updateCounters();
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(retryLoop, 3000);
+        return;
+      }
+      const now = performance.now();
+      segs.forEach(s => {
+        mockN++;
+        let zh = $("style").value === "sample"
+          ? (dict[s.text] || (s.lines ? s.lines.map(l => dict[l] || l).join("：") : "（範例譯文）"))
+          : `〔模擬譯文 #${mockN}〕原文 ${s.text.replace(/\s/g, "").length} 字${segs.length > 1 ? `（同批 ${segs.length} 則）` : ""}`;
+        if (s.img) zh = "［圖片］" + zh;
+        pip.entries.push({ ko: s.text, zh });
+        if (capturedAt.has(s.id)) { $("cLat").textContent = ((now - capturedAt.get(s.id)) / 1000).toFixed(1) + "s"; capturedAt.delete(s.id); }
+      });
+      pip.entries = pip.entries.slice(-10);
+      flash("pip");
+      setPip("waiting");
+      log(`  完成 → PiP 已更新`, "new");
+      if (queued.length) { const q = queued; queued = []; translate(q); }
+    }, 450);
+  }
+  function retryLoop() {
+    if (!retryPending.length || inFlight) return;
+    if ($("fail").checked) { log("  網路仍中斷，3 秒後再試", "err"); retryTimer = setTimeout(retryLoop, 3000); return; }
+    translate([]);
+  }
+
+  // ---------- PiP ----------
+  const STATUS = {
+    waiting: ["● 等待新訊息", "#73e68c"], translating: ["◐ 翻譯中…", "#73bfff"],
+    error: ["⚠ 連線異常（重試中）", "#ff9959"], stopped: ["⏸ 即時翻譯已停止", "#b3b3b3"],
+  };
+  function setPip(s) { pip.status = s; renderPip(); }
+  function renderPip() {
+    const [label, color] = STATUS[pip.status];
+    $("pipStatus").textContent = label;
+    $("pipStatus").style.color = color;
+    const box = $("pipEntries");
+    box.innerHTML = "";
+    const max = +$("maxE").value;
+    const list = pip.entries.slice(-max);
+    if (!list.length) {
+      box.innerHTML = `<div class="empty">切換到 Bubble 聊天室，藝人傳來新訊息時會自動翻譯</div>`;
+      return;
+    }
+    list.forEach((e, i) => {
+      const d = document.createElement("div");
+      d.className = "e" + (i < list.length - 1 ? " old" : "");
+      d.innerHTML = ($("mode").value === "bi" ? `<div class="ko"></div>` : "") + `<div class="zh"></div>`;
+      if (d.querySelector(".ko")) d.querySelector(".ko").textContent = e.ko;
+      d.querySelector(".zh").textContent = e.zh;
+      box.appendChild(d);
+    });
+    // 放不下時移除較舊的
+    // （內容靠底排列，超出上方的部分 scrollHeight 量不到，所以直接加總高度）
+    const used = () => [...box.children].reduce((s, c) => s + c.offsetHeight, 0);
+    while (used() > box.clientHeight && box.children.length > 1) box.removeChild(box.firstChild);
+    if (box.firstChild) box.firstChild.style.borderTop = "none";
+  }
+
+  // ---------- 操作 ----------
+  function artistSends(items) {
+    items.forEach((t, i) => setTimeout(() => {
+      chat.push(typeof t === "string" ? { side: "left", text: t } : { side: "left", ...t });
+      if (scrollBack > 0) {
+        // 正在看舊訊息時，畫面停在原位，新訊息不會出現在畫面上
+        scrollBack++;
+        log("藝人傳了新訊息，但你正在看舊訊息：畫面沒有變化，捲回最新後才會翻譯", "skip");
+        return;
+      }
+      renderChat(chat.length - 1);
+      screenChanged("藝人新訊息");
+    }, i * 500));
+  }
+  const nextSample = () => SAMPLES[sampleIdx++ % SAMPLES.length][0];
+
+  $("b1").onclick = () => artistSends([nextSample()]);
+  $("b3").onclick = () => artistSends([nextSample(), nextSample(), nextSample()]);
+  $("bSame").onclick = () => artistSends([SAME[0], SAME[0]]);
+  $("bSticker").onclick = () => artistSends([{ type: "sticker", emoji: STICKERS[stickerIdx++ % STICKERS.length] }]);
+  $("bAnim").onclick = () => artistSends([{ type: "anim", emoji: STICKERS[stickerIdx++ % STICKERS.length] }]);
+  $("bImg").onclick = () => artistSends([{ type: "image", lines: IMG_LINES.map(x => x[0]) }]);
+  $("noFix").onchange = () => {
+    log($("noFix").checked ? "對照組：切換為修正前的行為" : "恢復修正後的行為", "err");
+    animLearned = false;
+    screenChanged("切換對照組");
+  };
+  $("bUp").onclick = () => { scrollBack = Math.min(chat.length - 3, scrollBack + 3); renderChat(); screenChanged("往上捲動"); };
+  $("bDown").onclick = () => { scrollBack = 0; renderChat(); screenChanged("捲回最新"); };
+  $("bIdle").onclick = () => log(`快轉 5 分鐘：畫面沒有變化 → 沒有 OCR、沒有翻譯請求（請求數仍為 ${counters.req}）`, "skip");
+  $("sendBtn").onclick = () => {
+    const v = $("myInput").value.trim();
+    if (!v) return;
+    chat.push({ side: "right", text: v });
+    scrollBack = 0; renderChat(chat.length - 1);
+    $("myInput").value = "";
+    screenChanged("你送出了回覆");
+  };
+  $("myInput").oninput = () => log("輸入中：輸入列不在偵測範圍內 → 忽略", "skip");
+  $("enabled").onchange = () => {
+    if (enabled()) {
+      history = []; $("rec").style.visibility = "visible";
+      setPip("waiting"); log("開啟即時翻譯：重新建立基準", "new");
+      screenChanged("開始廣播");
+    } else {
+      generation++; inFlight = false; queued = []; retryPending = []; batch = [];
+      clearTimeout(batchTimer); clearTimeout(stableTimer); clearTimeout(retryTimer);
+      $("rec").style.visibility = "hidden";
+      setPip("stopped"); log("關閉即時翻譯：停止擷取並取消進行中的請求", "err");
+    }
+  };
+  $("fail").onchange = () => {
+    log($("fail").checked ? "網路：中斷" : "網路：恢復", "err");
+    if (!$("fail").checked && retryPending.length) { clearTimeout(retryTimer); retryLoop(); }
+  };
+  // ---------- 懸浮框形狀、字級、大小 ----------
+  // 預覽手機寬 316px ≈ iPhone 393pt，1pt ≈ 0.8px
+  const PT = 0.8;
+  const SHAPES = { wide: 16 / 9, standard: 4 / 3, portrait: 3 / 4 };
+  const SIZES = { wide: { small: 170, medium: 280, large: 370 }, standard: { small: 150, medium: 240, large: 330 },
+                  portrait: { small: 110, medium: 170, large: 230 } };
+  const pipCfg = { shape: "wide", font: 1, size: "medium" };
+  function applyPipSize() {
+    const el = $("pip"), scr = $("screen");
+    const wPt = SIZES[pipCfg.shape][pipCfg.size];
+    const w = Math.min(scr.clientWidth - 8, wPt * PT), h = w / SHAPES[pipCfg.shape];
+    el.style.width = w + "px";
+    el.style.height = h + "px";
+    el.style.left = Math.min(el.offsetLeft, scr.clientWidth - w) + "px";
+    el.style.top = Math.min(Math.max(34, el.offsetTop), scr.clientHeight - h) + "px";
+    el.style.setProperty("--zh", 15 * pipCfg.font * PT + "px");
+    el.style.setProperty("--ko", 11 * pipCfg.font * PT + "px");
+    el.style.setProperty("--st", 10 * pipCfg.font * PT + "px");
+    setTimeout(renderPip, 260);
+  }
+  function bindSeg(id, key, label) {
+    $(id).querySelectorAll("button").forEach(b => b.onclick = () => {
+      $(id).querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+      pipCfg[key] = key === "font" ? +b.dataset.v : b.dataset.v;
+      applyPipSize();
+      log(`懸浮框${label}：${b.textContent} → 重新排版`, "skip");
+    });
+  }
+  bindSeg("segShape", "shape", "形狀");
+  bindSeg("segFont", "font", "字級");
+  bindSeg("segSize", "size", "大小");
+
+  $("mode").onchange = renderPip;
+  $("maxE").onchange = renderPip;
+  $("showRoi").onchange = () => $("roi").style.display = $("showRoi").checked ? "block" : "none";
+
+  // 拖曳 PiP（PiP 在畫面上移動不會觸發翻譯：App 會偵測洋紅邊框並略過框內文字）
+  (() => {
+    const el = $("pip"); let sx, sy, ox, oy, drag = false;
+    el.addEventListener("pointerdown", e => { drag = true; sx = e.clientX; sy = e.clientY; ox = el.offsetLeft; oy = el.offsetTop; el.setPointerCapture(e.pointerId); });
+    el.addEventListener("pointermove", e => {
+      if (!drag) return;
+      const scr = $("screen");
+      el.style.left = Math.max(0, Math.min(scr.clientWidth - el.offsetWidth, ox + e.clientX - sx)) + "px";
+      el.style.top = Math.max(34, Math.min(scr.clientHeight - el.offsetHeight, oy + e.clientY - sy)) + "px";
+    });
+    el.addEventListener("pointerup", () => { if (drag) { drag = false; log("移動 PiP：已略過洋紅邊框內的文字，不會觸發翻譯", "skip"); } });
+  })();
+
+  setInterval(() => { const d = new Date(); $("clock").textContent = `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; }, 1000);
+
+  // 啟動
+  renderChat(); setPip("waiting"); applyPipSize();
+  log("廣播開始，PiP 已顯示", "new");
+  screenChanged("開始廣播");
+})();
+</script>
+</body>
+</html>

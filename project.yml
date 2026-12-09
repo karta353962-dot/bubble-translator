@@ -1,0 +1,78 @@
+# XcodeGen 專案定義：在 GitHub Actions（macOS）上執行 `xcodegen generate` 產生 .xcodeproj。
+# 在 Windows 上只需要編輯這個檔案，不必碰 .xcodeproj。
+#
+# App ID：com.kfansg86.bubbletranslator（隨機產生；共 6 處：2 個 Bundle ID、4 個 App Group）
+#    免費 Apple 帳號每 7 天最多註冊 10 個 App ID，請不要頻繁更換。
+
+name: BubbleTranslator
+
+options:
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+    ENABLE_BITCODE: NO
+
+targets:
+  BubbleTranslator:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - Core
+      - Recognition
+      - Shared
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: 追星翻譯
+        UILaunchScreen: {}
+        UIBackgroundModes: [audio]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        AppGroupIdentifier: group.com.kfansg86.bubbletranslator
+    entitlements:
+      path: App/App.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.kfansg86.bubbletranslator
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kfansg86.bubbletranslator
+        GENERATE_INFOPLIST_FILE: NO
+    dependencies:
+      - target: BroadcastExtension
+        embed: true
+
+  BroadcastExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - BroadcastExtension
+      - Shared
+    info:
+      path: BroadcastExtension/Info.plist
+      properties:
+        CFBundleDisplayName: 追星翻譯廣播
+        AppGroupIdentifier: group.com.kfansg86.bubbletranslator
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.broadcast-services-upload
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler
+          RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
+    entitlements:
+      path: BroadcastExtension/BroadcastExtension.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.kfansg86.bubbletranslator
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kfansg86.bubbletranslator.Broadcast
+        GENERATE_INFOPLIST_FILE: NO
+        APPLICATION_EXTENSION_API_ONLY: YES

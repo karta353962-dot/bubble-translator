@@ -1,0 +1,17 @@
+# 由 XcodeGen 產生
+*.xcodeproj/
+App/Info.plist
+App/App.entitlements
+BroadcastExtension/Info.plist
+BroadcastExtension/BroadcastExtension.entitlements
+
+build/
+ipa/
+*.ipa
+DerivedData/
+.DS_Store
+xcuserdata/
+
+# 絕不提交任何 API Key
+*.key
+secrets.*

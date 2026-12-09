@@ -1,0 +1,156 @@
+import UIKit
+import CoreVideo
+
+/// 把 OverlayState 畫成 PiP 影格（BGRA CVPixelBuffer）。
+///
+/// 尺寸策略：
+/// - 影格長寬比由 OverlayShape 決定，PiP 視窗形狀會跟著改變；視窗大小由使用者用系統手勢縮放。
+/// - PiP 會把影格等比縮放到視窗大小，所以字級以「螢幕上實際看到的 pt」為目標，
+///   依實際顯示寬度換算成影格像素。視窗縮小 → 影格內字變大、可放的則數自動減少；
+///   視窗放大 → 字恢復、顯示更多則（上限為 maxEntries）。
+///
+/// 四周的洋紅色邊框是給 OverlayMarkerDetector 辨認 PiP 自身用的，請勿移除。
+final class OverlayRenderer {
+    static let markerColor = UIColor(red: 1, green: 0, blue: 1, alpha: 1)
+
+    /// 螢幕上的目標字級（pt），再乘上 FontScale
+    private static let translationPt: CGFloat = 15
+    private static let sourcePt: CGFloat = 11
+    private static let statusPt: CGFloat = 10
+    private static let borderPt: CGFloat = 3
+
+    private struct Metrics {
+        let pxPerPt: CGFloat
+        let border: CGFloat
+        let padX: CGFloat
+        let padY: CGFloat
+        let gap: CGFloat
+        let status: UIFont
+        let translation: UIFont
+        let translationOld: UIFont
+        let source: UIFont
+        let hint: UIFont
+    }
+
+    func render(_ state: OverlayState) -> CVPixelBuffer? {
+        let size = state.shape.frameSize
+        let w = Int(size.width), h = Int(size.height)
+        let attrs: [String: Any] = [
+            kCVPixelBufferCGImageCompatibilityKey as String: true,
+            kCVPixelBufferCGBitmapContextCompatibilityKey as String: true,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
+        ]
+        var buffer: CVPixelBuffer?
+        guard CVPixelBufferCreate(kCFAllocatorDefault, w, h, kCVPixelFormatType_32BGRA,
+                                  attrs as CFDictionary, &buffer) == kCVReturnSuccess,
+              let pixelBuffer = buffer else { return nil }
+
+        CVPixelBufferLockBaseAddress(pixelBuffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
+
+        guard let ctx = CGContext(
+            data: CVPixelBufferGetBaseAddress(pixelBuffer), width: w, height: h, bitsPerComponent: 8,
+            bytesPerRow: CVPixelBufferGetBytesPerRow(pixelBuffer), space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+
+        // 翻轉成 UIKit 座標（左上原點）
+        ctx.translateBy(x: 0, y: CGFloat(h))
+        ctx.scaleBy(x: 1, y: -1)
+        UIGraphicsPushContext(ctx)
+        draw(state, in: CGRect(origin: .zero, size: size), metrics: metrics(for: state, frameWidth: size.width))
+        UIGraphicsPopContext()
+        return pixelBuffer
+    }
+
+    private func metrics(for state: OverlayState, frameWidth: CGFloat) -> Metrics {
+        let displayWidth = max(80, state.displayWidth ?? state.shape.assumedDisplayWidth)
+        // 每 1pt 螢幕距離對應的影格像素；限制範圍避免極端尺寸時字過大或過小
+        let k = min(8, max(1.5, frameWidth / displayWidth))
+        let s = state.fontScale.multiplier
+        return Metrics(
+            pxPerPt: k,
+            border: max(8, Self.borderPt * k),
+            padX: 8 * k,
+            padY: 6 * k,
+            gap: 5 * k,
+            status: .systemFont(ofSize: Self.statusPt * s * k, weight: .semibold),
+            translation: .systemFont(ofSize: Self.translationPt * s * k, weight: .medium),
+            translationOld: .systemFont(ofSize: Self.translationPt * s * k, weight: .regular),
+            source: .systemFont(ofSize: Self.sourcePt * s * k),
+            hint: .systemFont(ofSize: 12 * s * k))
+    }
+
+    private func draw(_ state: OverlayState, in rect: CGRect, metrics m: Metrics) {
+        UIColor(white: 0.07, alpha: 1).setFill()
+        UIRectFill(rect)
+
+        let b = m.border
+        Self.markerColor.setFill()
+        UIRectFill(CGRect(x: 0, y: 0, width: rect.width, height: b))
+        UIRectFill(CGRect(x: 0, y: rect.height - b, width: rect.width, height: b))
+        UIRectFill(CGRect(x: 0, y: 0, width: b, height: rect.height))
+        UIRectFill(CGRect(x: rect.width - b, y: 0, width: b, height: rect.height))
+
+        let inner = rect.insetBy(dx: b + m.padX, dy: b + m.padY)
+
+        NSAttributedString(string: state.status.label,
+                           attributes: [.font: m.status, .foregroundColor: state.status.color])
+            .draw(with: CGRect(x: inner.minX, y: inner.minY, width: inner.width, height: m.status.lineHeight + 2),
+                  options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+        let top = inner.minY + m.status.lineHeight + m.gap
+
+        if state.entries.isEmpty {
+            NSAttributedString(string: "切換到 Bubble 聊天室，藝人傳來新訊息時會自動翻譯",
+                               attributes: [.font: m.hint, .foregroundColor: UIColor(white: 0.55, alpha: 1)])
+                .draw(with: CGRect(x: inner.minX, y: top + m.gap, width: inner.width, height: inner.maxY - top),
+                      options: [.usesLineFragmentOrigin], context: nil)
+            return
+        }
+
+        // 由下往上排：最新一則在最下方；放不下的舊訊息自動不顯示
+        var bottom = inner.maxY
+        let visible = Array(state.entries.suffix(state.maxEntries).reversed())
+        let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine]
+        for (index, entry) in visible.enumerated() {
+            let text = attributedText(entry, mode: state.displayMode, isNewest: index == 0, metrics: m)
+            let height = ceil(text.boundingRect(with: CGSize(width: inner.width, height: .greatestFiniteMagnitude),
+                                                options: options, context: nil).height)
+            var y = bottom - height
+            if y < top {
+                guard index == 0 else { break }   // 較舊的放不下就不顯示
+                y = top                           // 最新一則太長：從頂端開始畫，末尾截斷
+            }
+            text.draw(with: CGRect(x: inner.minX, y: y, width: inner.width, height: bottom - y),
+                      options: options, context: nil)
+            bottom = y - m.gap * 1.6
+            if bottom - top > m.translation.lineHeight {
+                UIColor(white: 1, alpha: 0.12).setFill()
+                UIRectFill(CGRect(x: inner.minX, y: bottom + m.gap * 0.8, width: inner.width, height: max(1, m.pxPerPt * 0.5)))
+            } else {
+                break
+            }
+        }
+    }
+
+    private func attributedText(_ entry: OverlayEntry, mode: DisplayMode, isNewest: Bool, metrics m: Metrics) -> NSAttributedString {
+        let alpha: CGFloat = isNewest ? 1 : 0.7
+        let result = NSMutableAttributedString()
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byWordWrapping
+        paragraph.lineSpacing = m.pxPerPt
+        if mode == .bilingual {
+            result.append(NSAttributedString(string: entry.source + "\n", attributes: [
+                .font: m.source,
+                .foregroundColor: UIColor(white: 0.62, alpha: alpha),
+                .paragraphStyle: paragraph,
+            ]))
+        }
+        result.append(NSAttributedString(string: entry.translated, attributes: [
+            .font: isNewest ? m.translation : m.translationOld,
+            .foregroundColor: UIColor(white: 1, alpha: alpha),
+            .paragraphStyle: paragraph,
+        ]))
+        return result
+    }
+}

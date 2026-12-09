@@ -1,0 +1,229 @@
+import SwiftUI
+import ReplayKit
+
+/// 第一階段開發測試頁（非正式 UI）。
+struct DevConsoleView: View {
+    @EnvironmentObject private var controller: LiveTranslationController
+
+    var body: some View {
+        // PiPController 是獨立的 ObservableObject，交給子視圖觀察
+        DevConsoleContent(pip: controller.pip)
+    }
+}
+
+private struct DevConsoleContent: View {
+    @EnvironmentObject private var controller: LiveTranslationController
+    @ObservedObject var pip: PiPController
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                stepsSection
+                pipSection
+                broadcastSection
+                statusSection
+                settingsSection
+                captureSection
+                testSection
+                logSection
+            }
+            .navigationTitle("Bubble 翻譯｜開發測試")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .onAppear { pip.setUp() }
+    }
+
+    private var stepsSection: some View {
+        Section("使用步驟") {
+            Text("① 啟動 PiP　② 開啟「即時翻譯」　③ 點廣播按鈕 → 開始廣播　④ 切到 Bubble 聊天室，不要再碰手機")
+                .font(.footnote)
+        }
+    }
+
+    private var pipSection: some View {
+        Section("PiP 懸浮視窗") {
+            PiPHostView(layer: pip.displayLayer)
+                .aspectRatio(controller.settings.overlayShape.aspectRatio, contentMode: .fit)
+                .frame(maxHeight: 260)
+                .listRowInsets(EdgeInsets())
+            Picker("形狀", selection: $controller.settings.overlayShape) {
+                ForEach(OverlayShape.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            Picker("字級", selection: $controller.settings.fontScale) {
+                ForEach(FontScale.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            Text("懸浮框大小請用兩指縮放（系統控制）。縮小時會自動放大字、減少顯示則數。")
+                .font(.footnote).foregroundStyle(.secondary)
+            row("PiP 顯示寬度", pip.displayWidth.map { "\(Int($0)) pt（系統回報 \(pip.rawRenderSize)）" } ?? "未開啟")
+            HStack {
+                Button(pip.isActive ? "停止 PiP" : "啟動 PiP") {
+                    pip.isActive ? pip.stop() : pip.start()
+                }
+                .disabled(!pip.isPossible && !pip.isActive)
+                Spacer()
+                Text(pip.isActive ? "顯示中" : (pip.isPossible ? "可啟動" : "尚不可啟動"))
+                    .foregroundStyle(.secondary)
+            }
+            if let error = pip.lastError {
+                Text(error).font(.footnote).foregroundStyle(.orange)
+            }
+        }
+    }
+
+    private var broadcastSection: some View {
+        Section("螢幕廣播") {
+            Toggle("即時翻譯", isOn: Binding(
+                get: { controller.translationEnabled },
+                set: { controller.setTranslationEnabled($0) }))
+            HStack {
+                BroadcastPickerView()
+                    .frame(width: 56, height: 56)
+                Text("點左側按鈕開始／停止螢幕廣播\n（系統畫面選「追星翻譯廣播」）")
+                    .font(.footnote)
+            }
+            if BroadcastPickerView.extensionBundleID == nil {
+                Text("⚠ 找不到廣播擴充程式（.appex），請檢查 IPA 內容").foregroundStyle(.red)
+            }
+        }
+    }
+
+    private var statusSection: some View {
+        Section("狀態") {
+            row("App Group", AppGroup.isAvailable ? "可用（\(AppGroup.source)）" : "⚠ 不可用")
+            row("Group ID", AppGroup.identifier)
+            if let s = controller.extensionStats {
+                row("擴充程式", "\(s.state.rawValue)\(controller.isExtensionAlive ? "" : "（無心跳）")")
+                row("影格 收到/取樣/輸出", "\(s.framesSeen) / \(s.framesSampled) / \(s.framesEmitted)")
+                row("畫面", "\(s.frameSize) \(s.pixelFormat) 方向\(s.orientation)")
+                row("擴充記憶體", String(format: "%.1f MB（峰值 %.1f）", s.memoryMB, s.peakMemoryMB))
+                row("動畫區格數 / 保底輸出", "\(s.animatedCells) / \(s.forcedEmits)")
+                row("App 音訊（預留）", s.audioAppBuffers > 0
+                    ? String(format: "%d 包 %@ 峰值 %.2f", s.audioAppBuffers, s.audioAppFormat, s.audioAppPeak)
+                    : "無資料")
+            } else {
+                row("擴充程式", "尚未啟動過")
+            }
+            let m = controller.metrics
+            row("OCR 次數 / 上次耗時", String(format: "%d / %.0f ms", m.framesProcessed, m.lastOcrMs))
+            row("上次結果", m.lastOutcome)
+            row("新訊息 / 翻譯請求 / 失敗", "\(m.newMessages) / \(m.translationRequests) / \(m.translationFailures)")
+            row("捲動略過 / 重設 / 遮蔽 PiP", "\(m.scrolledFrames) / \(m.resets) / \(m.overlayMaskedFrames)")
+            row("動畫區略過文字 / 圖片文字略過", "\(m.animatedLinesDropped) / \(m.imageTextSkipped)")
+            row("延遲 P50 / P90", latencyText(m))
+        }
+    }
+
+    private var settingsSection: some View {
+        Section("翻譯設定") {
+            Picker("藝人訊息在", selection: $controller.settings.artistSide) {
+                Text("左側").tag(ChatSide.left)
+                Text("右側").tag(ChatSide.right)
+            }
+            Picker("顯示", selection: $controller.settings.displayMode) {
+                ForEach(DisplayMode.allCases) { Text($0.label).tag($0) }
+            }
+            Stepper("顯示最近 \(controller.settings.maxEntries) 則", value: $controller.settings.maxEntries, in: 3...5)
+            Picker("翻譯引擎", selection: $controller.settings.provider) {
+                ForEach(ProviderID.allCases) { p in
+                    Text(p.displayName).tag(p)
+                }
+            }
+            Text("第一階段只會使用模擬翻譯，不會發出任何 API 請求。").font(.footnote).foregroundStyle(.secondary)
+            Picker("圖片／貼圖裡的文字", selection: $controller.settings.imageTextPolicy) {
+                ForEach(ImageTextPolicy.allCases) { Text($0.label).tag($0) }
+            }
+            Text("動態貼圖裡的文字一律略過（每一格辨識結果不同，會造成重複翻譯）。").font(.footnote).foregroundStyle(.secondary)
+            Toggle("無法判定左右時仍翻譯", isOn: $controller.settings.translateUnknownSpeaker)
+            Toggle("模擬網路中斷", isOn: $controller.settings.simulateNetworkFailure)
+            Toggle("實驗：靜音音訊保活", isOn: $controller.settings.keepAliveAudio)
+        }
+    }
+
+    private var captureSection: some View {
+        Section("擷取參數（擴充程式約 2 秒內套用）") {
+            sliderRow("上方排除", $controller.captureConfig.roiTop, 0...0.4, "%.2f")
+            sliderRow("下方排除", $controller.captureConfig.roiBottom, 0...0.5, "%.2f")
+            sliderRow("靜止門檻", $controller.captureConfig.motionThreshold, 0.001...0.02, "%.3f")
+            sliderRow("變化門檻", $controller.captureConfig.changeThreshold, 0.001...0.03, "%.3f")
+            Stepper("取樣間隔 \(controller.captureConfig.sampleIntervalMs) ms",
+                    value: $controller.captureConfig.sampleIntervalMs, in: 200...1000, step: 50)
+            Stepper("穩定次數 \(controller.captureConfig.stableFrames)",
+                    value: $controller.captureConfig.stableFrames, in: 1...5)
+            Stepper("持續變動保底 \(controller.captureConfig.maxUnstableMs) ms",
+                    value: $controller.captureConfig.maxUnstableMs, in: 1000...5000, step: 500)
+            Button("恢復預設值") { controller.captureConfig = CaptureConfig() }
+        }
+    }
+
+    private var testSection: some View {
+        Section("測試") {
+            Button("注入 1 則模擬訊息") { controller.injectTestMessages(count: 1) }
+            Button("注入連續 3 則模擬訊息") { controller.injectTestMessages(count: 3) }
+            Button("重設歷史與計數", role: .destructive) { controller.resetHistory() }
+        }
+    }
+
+    private var logSection: some View {
+        Section("日誌") {
+            if let url = DebugLog.fileURL {
+                ShareLink("匯出日誌", item: url)
+            }
+            if let frame = FrameStore.latestImageURL() {
+                ShareLink("匯出最新擷取影格（檢查 Bubble 內容是否可見）", item: frame)
+            }
+            Button("清除日誌", role: .destructive) { controller.clearLog() }
+            ForEach(Array(controller.logTail.reversed().enumerated()), id: \.offset) { _, line in
+                Text(line).font(.system(size: 10, design: .monospaced))
+            }
+        }
+    }
+
+    private func row(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .top) {
+            Text(title)
+            Spacer()
+            Text(value).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+        }
+        .font(.footnote)
+    }
+
+    private func sliderRow(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, _ format: String) -> some View {
+        VStack(alignment: .leading) {
+            Text("\(title) \(String(format: format, value.wrappedValue))").font(.footnote)
+            Slider(value: value, in: range)
+        }
+    }
+
+    private func latencyText(_ m: PipelineMetrics) -> String {
+        guard let p50 = m.percentile(0.5), let p90 = m.percentile(0.9) else { return "-" }
+        return String(format: "%.0f / %.0f ms（n=%d）", p50, p90, m.latenciesMs.count)
+    }
+}
+
+/// 系統螢幕廣播按鈕；自動尋找內嵌的廣播擴充程式（側載工具可能改寫 bundle ID）。
+struct BroadcastPickerView: UIViewRepresentable {
+    func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
+        let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 56, height: 56))
+        picker.preferredExtension = Self.extensionBundleID
+        picker.showsMicrophoneButton = false
+        return picker
+    }
+
+    func updateUIView(_ uiView: RPSystemBroadcastPickerView, context: Context) {}
+
+    static var extensionBundleID: String? {
+        guard let dir = Bundle.main.builtInPlugInsURL,
+              let items = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        else { return nil }
+        for item in items where item.pathExtension == "appex" {
+            guard let bundle = Bundle(url: item),
+                  let ext = bundle.object(forInfoDictionaryKey: "NSExtension") as? [String: Any],
+                  ext["NSExtensionPointIdentifier"] as? String == "com.apple.broadcast-services-upload"
+            else { continue }
+            return bundle.bundleIdentifier
+        }
+        return nil
+    }
+}

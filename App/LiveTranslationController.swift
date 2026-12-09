@@ -1,0 +1,364 @@
+import Foundation
+import SwiftUI
+
+struct PipelineMetrics {
+    var framesProcessed = 0
+    var lastOcrMs: Double = 0
+    var newMessages = 0
+    var translationRequests = 0
+    var translationFailures = 0
+    var scrolledFrames = 0
+    var resets = 0
+    var overlayMaskedFrames = 0
+    var forcedFrames = 0
+    var animatedLinesDropped = 0
+    var imageTextSkipped = 0
+    var lastOutcome = "-"
+    var latenciesMs: [Double] = []
+
+    func percentile(_ p: Double) -> Double? {
+        guard !latenciesMs.isEmpty else { return nil }
+        let sorted = latenciesMs.sorted()
+        let index = min(sorted.count - 1, Int((Double(sorted.count - 1) * p).rounded()))
+        return sorted[index]
+    }
+}
+
+/// 串接：擴充程式影格 → ScreenPipeline → MessageBatcher → TranslationRouter → PiP。
+@MainActor
+final class LiveTranslationController: ObservableObject {
+    @Published private(set) var overlay = OverlayState()
+    @Published private(set) var extensionStats: ExtensionStats?
+    @Published private(set) var metrics = PipelineMetrics()
+    @Published private(set) var logTail: [String] = []
+    @Published private(set) var translationEnabled = false
+    @Published var settings: AppSettings { didSet { settings.save(); applySettings() } }
+    @Published var captureConfig: CaptureConfig { didSet { captureConfig.save() } }
+
+    let pip = PiPController()
+
+    private let renderer = OverlayRenderer()
+    private let pipeline = ScreenPipeline()
+    private let batcher = MessageBatcher()
+    private let context = ContextManager()
+    private let quota = QuotaGuard()
+    private let router: TranslationRouter
+    private let mock = MockProvider()
+    private let glossary = ArtistGlossary.load()
+    private let keepAlive = SilentAudioKeeper()
+    private let failureFlag = AtomicFlag()
+
+    private var queued: [SourceSegment] = []        // 翻譯進行中時新到的訊息
+    private var retryPending: [SourceSegment] = []  // 失敗待重送（恢復後合併成一批）
+    private var inFlight = false
+    /// 每次停止時遞增；停止前送出的請求即使晚到也會被丟棄
+    private var generation = 0
+    private var translateTask: Task<Void, Never>?
+    private var retryTask: Task<Void, Never>?
+    private var capturedAt: [UUID: Double] = [:]
+    private var tickTimer: Timer?
+    private var tick = 0
+    private var injectedCount = 0
+
+    init() {
+        DebugLog.process = "app"
+        settings = AppSettings.load()
+        captureConfig = CaptureConfig.load()
+        router = TranslationRouter(quota: quota)
+
+        mock.simulateFailure = { [failureFlag] in failureFlag.value }
+        router.register(mock)
+        router.register(AppleTranslationProvider())
+
+        DebugLog.log("app launch appGroup=\(AppGroup.identifier) source=\(AppGroup.source) available=\(AppGroup.isAvailable)")
+        DispatchQueue.global(qos: .utility).async { VisionOCR.logSupportedLanguages() }
+
+        wirePipeline()
+        observeExtension()
+        applySettings()
+        render()
+
+        tickTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.onTick() }
+        }
+    }
+
+    // MARK: - 設定與開關
+
+    func setTranslationEnabled(_ on: Bool) {
+        translationEnabled = on
+        AppGroup.defaults.set(!on, forKey: SharedKey.stopRequested)
+        if on {
+            pipeline.reset()
+            context.reset()
+            pipeline.setEnabled(true)
+            let running = extensionStats?.state == .running && isExtensionAlive
+            overlay.status = running ? .waiting : .notStarted
+            DebugLog.log("translation enabled")
+        } else {
+            stopEverything(reason: "translation disabled by user")
+        }
+        render()
+    }
+
+    func resetHistory() {
+        pipeline.reset()
+        context.reset()
+        overlay.entries.removeAll()
+        metrics = PipelineMetrics()
+        DebugLog.log("history & metrics reset")
+        render()
+    }
+
+    func clearLog() {
+        DebugLog.clear()
+        logTail = []
+    }
+
+    /// 不經過螢幕擷取，直接注入模擬訊息（用來單獨測試批次、翻譯與 PiP）。
+    func injectTestMessages(count: Int) {
+        let samples = ["오늘 너무 보고 싶었어", "밥 먹었어?", "사랑해 💕", "곧 컴백이야!! 기대해줘"]
+        let now = Date()
+        let segments = (0..<count).map { i -> SourceSegment in
+            injectedCount += 1
+            return SourceSegment(text: samples[(injectedCount - 1) % samples.count], speaker: .artist,
+                                 observedAt: now.addingTimeInterval(Double(i) * 0.1), mode: .screen)
+        }
+        for s in segments { capturedAt[s.id] = now.timeIntervalSince1970 }
+        DebugLog.log("inject \(count) test message(s)")
+        batcher.add(segments)
+    }
+
+    var isExtensionAlive: Bool {
+        guard let s = extensionStats else { return false }
+        return Date().timeIntervalSince1970 - s.heartbeat < 6
+    }
+
+    private func applySettings() {
+        if overlay.shape != settings.overlayShape {
+            DebugLog.log("overlay shape → \(settings.overlayShape.rawValue)")
+        }
+        overlay.displayMode = settings.displayMode
+        overlay.maxEntries = settings.maxEntries
+        overlay.shape = settings.overlayShape
+        overlay.fontScale = settings.fontScale
+        pipeline.setArtistSide(settings.artistSide)
+        failureFlag.value = settings.simulateNetworkFailure
+        batcher.quietWindow = settings.batchQuietWindow
+        batcher.maxWait = settings.batchMaxWait
+        // 第一階段只允許 Mock，避免任何付費請求
+        router.selected = ProviderID.phaseOneEnabled.contains(settings.provider) ? settings.provider : .mock
+        if settings.keepAliveAudio { keepAlive.start() } else { keepAlive.stop() }
+        if !settings.simulateNetworkFailure, !retryPending.isEmpty { scheduleRetry(after: 0.2) }
+        render()
+    }
+
+    // MARK: - 串接
+
+    private func wirePipeline() {
+        pipeline.onReport = { [weak self] report in
+            Task { @MainActor in self?.record(report) }
+        }
+        pipeline.onNewMessages = { [weak self] messages, meta in
+            Task { @MainActor in self?.handleNew(messages, meta: meta) }
+        }
+        batcher.onFlush = { [weak self] batch in
+            self?.translate(batch)
+        }
+        pip.onDisplayWidthChange = { [weak self] width in
+            guard let self else { return }
+            self.overlay.displayWidth = width
+            self.render()
+        }
+    }
+
+    private func observeExtension() {
+        DarwinCenter.shared.observe(.frameReady) { [pipeline] in
+            pipeline.frameReady()
+        }
+        DarwinCenter.shared.observe(.broadcastStarted) { [weak self] in
+            Task { @MainActor in self?.broadcastStarted() }
+        }
+        DarwinCenter.shared.observe(.broadcastFinished) { [weak self] in
+            Task { @MainActor in self?.broadcastFinished() }
+        }
+    }
+
+    private func broadcastStarted() {
+        DebugLog.log("app: broadcast started")
+        pipeline.reset()
+        if translationEnabled { overlay.status = .waiting }
+        render()
+    }
+
+    private func broadcastFinished() {
+        DebugLog.log("app: broadcast finished")
+        stopEverything(reason: "broadcast finished")
+        render()
+    }
+
+    private func stopEverything(reason: String) {
+        generation += 1
+        capturedAt.removeAll()
+        pipeline.setEnabled(translationEnabled)
+        batcher.cancel()
+        translateTask?.cancel()
+        retryTask?.cancel()
+        translateTask = nil
+        retryTask = nil
+        queued.removeAll()
+        retryPending.removeAll()
+        inFlight = false
+        overlay.status = .stopped
+        DebugLog.log("stop: \(reason) (requests so far=\(metrics.translationRequests))")
+    }
+
+    private func record(_ report: FrameReport) {
+        metrics.framesProcessed += 1
+        metrics.lastOcrMs = report.ocrMs
+        metrics.lastOutcome = report.outcome
+        if report.overlayMasked { metrics.overlayMaskedFrames += 1 }
+        if report.outcome == "scrolled" { metrics.scrolledFrames += 1 }
+        if report.outcome.hasPrefix("reset") { metrics.resets += 1 }
+        if report.forced { metrics.forcedFrames += 1 }
+        metrics.animatedLinesDropped += report.animatedLinesDropped
+    }
+
+    private func handleNew(_ messages: [ChatMessage], meta: FrameMeta) {
+        guard translationEnabled else { return }
+        metrics.newMessages += messages.count
+        let wanted = messages.filter { m in
+            m.speaker == .artist || (m.speaker == .unknown && settings.translateUnknownSpeaker)
+        }
+        var segments: [SourceSegment] = []
+        for m in wanted {
+            switch (m.kind, settings.imageTextPolicy) {
+            case (.text, _):
+                segments.append(SourceSegment(text: m.text, speaker: m.speaker, observedAt: m.firstSeen, mode: .screen))
+            case (.imageText, .skip):
+                metrics.imageTextSkipped += 1
+                DebugLog.log("image text skipped (policy=skip): \(m.text.prefix(40))")
+            case (.imageText, .merge):
+                segments.append(SourceSegment(text: m.lines.joined(separator: " "), speaker: m.speaker,
+                                              observedAt: m.firstSeen, mode: .screen, isImageText: true))
+            case (.imageText, .translate):
+                segments += m.lines.map {
+                    SourceSegment(text: $0, speaker: m.speaker, observedAt: m.firstSeen, mode: .screen, isImageText: true)
+                }
+            }
+        }
+        for s in segments { capturedAt[s.id] = meta.capturedAt }
+        // 使用者自己的訊息不翻譯，但保留為上下文
+        let userContext = messages.filter { $0.speaker == .user && $0.kind == .text }.map {
+            SourceSegment(text: $0.text, speaker: .user, observedAt: $0.firstSeen, mode: .screen)
+        }
+        context.record(userContext)
+        batcher.add(segments)
+    }
+
+    // MARK: - 翻譯
+
+    private func translate(_ newSegments: [SourceSegment]) {
+        if inFlight {
+            queued.append(contentsOf: newSegments)
+            return
+        }
+        let batch = retryPending + newSegments
+        retryPending.removeAll()
+        guard !batch.isEmpty else { return }
+
+        inFlight = true
+        overlay.status = .translating
+        render()
+        metrics.translationRequests += 1
+
+        let request = TranslationRequest(segments: batch, context: context.context(), sourceLanguage: "ko",
+                                         targetLanguage: "zh-Hant", mode: .screen,
+                                         artistProfileID: glossary.artistId)
+        DebugLog.log("translate request #\(metrics.translationRequests) segments=\(batch.count) context=\(request.context.count) provider=\(router.selected.rawValue)")
+
+        let router = self.router
+        let requestGeneration = generation
+        translateTask = Task { [weak self] in
+            do {
+                let results = try await router.translate(request)
+                guard let self, self.generation == requestGeneration else { return }
+                self.didTranslate(batch, results)
+            } catch is CancellationError {
+                // 已停止
+            } catch {
+                guard let self, self.generation == requestGeneration else { return }
+                self.didFail(batch, error)
+            }
+        }
+    }
+
+    private func didTranslate(_ batch: [SourceSegment], _ results: [TranslatedSegment]) {
+        inFlight = false
+        context.record(batch)
+        let now = Date()
+        let imageIDs = Set(batch.filter(\.isImageText).map(\.id))
+        overlay.append(results.map {
+            let prefix = imageIDs.contains($0.id) ? "［圖片］" : ""
+            return OverlayEntry(id: $0.id, source: $0.source, translated: prefix + $0.translated, time: now)
+        })
+        overlay.status = .waiting
+        render()
+
+        for segment in batch {
+            if let t = capturedAt.removeValue(forKey: segment.id) {
+                let ms = (now.timeIntervalSince1970 - t) * 1000
+                metrics.latenciesMs.append(ms)
+                if metrics.latenciesMs.count > 200 { metrics.latenciesMs.removeFirst() }
+                DebugLog.log(String(format: "latency %.0fms (stable frame → PiP)", ms))
+            }
+        }
+        drainQueue()
+    }
+
+    private func didFail(_ batch: [SourceSegment], _ error: Error) {
+        inFlight = false
+        metrics.translationFailures += 1
+        // 失敗期間新到的訊息併入待重送，恢復後一起送出
+        retryPending = batch + retryPending + queued
+        queued.removeAll()
+        if case TranslationError.quotaExceeded = error {
+            overlay.status = .quotaExceeded
+        } else {
+            overlay.status = .error((error as? TranslationError)?.errorDescription ?? error.localizedDescription)
+            scheduleRetry(after: 5)
+        }
+        DebugLog.log("translate failed: \(error.localizedDescription); pending=\(retryPending.count)")
+        render()
+    }
+
+    private func drainQueue() {
+        guard !queued.isEmpty else { return }
+        let next = queued
+        queued.removeAll()
+        translate(next)
+    }
+
+    private func scheduleRetry(after seconds: Double) {
+        retryTask?.cancel()
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled, let self, !self.retryPending.isEmpty, !self.inFlight else { return }
+            self.translate([])
+        }
+    }
+
+    // MARK: - 畫面
+
+    private func render() {
+        guard let buffer = renderer.render(overlay) else { return }
+        pip.display(buffer)
+    }
+
+    private func onTick() {
+        tick += 1
+        pip.refresh()
+        extensionStats = ExtensionStats.load()
+        if tick % 2 == 0 { logTail = DebugLog.tail(lines: 40) }
+    }
+}

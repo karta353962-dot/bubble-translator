@@ -1,0 +1,69 @@
+name: Build unsigned IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain info
+        run: |
+          xcodebuild -version
+          sw_vers
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Archive (no code signing)
+        run: |
+          mkdir -p build
+          xcodebuild \
+            -project BubbleTranslator.xcodeproj \
+            -scheme BubbleTranslator \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/BubbleTranslator.xcarchive \
+            archive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            | tee build/xcodebuild.log | grep -E "error:|warning: .*deprecated|\*\* (ARCHIVE|BUILD)" || true
+          test -d build/BubbleTranslator.xcarchive/Products/Applications/BubbleTranslator.app
+
+      - name: Ad-hoc sign with entitlements, package IPA
+        # 先以 ad-hoc 簽章嵌入 entitlements（App Group），
+        # 讓 Sideloadly / AltStore 重新簽署時能讀到所需的 App Group。
+        run: |
+          APP=build/BubbleTranslator.xcarchive/Products/Applications/BubbleTranslator.app
+          APPEX="$APP/PlugIns/BroadcastExtension.appex"
+          test -d "$APPEX" || { echo "::error::BroadcastExtension.appex 不存在"; exit 1; }
+          codesign -f -s - --entitlements BroadcastExtension/BroadcastExtension.entitlements "$APPEX"
+          codesign -f -s - --entitlements App/App.entitlements "$APP"
+          codesign -d --entitlements - "$APPEX"
+          mkdir -p ipa/Payload
+          cp -R "$APP" ipa/Payload/
+          (cd ipa && zip -qry ../BubbleTranslator.ipa Payload)
+          unzip -l BubbleTranslator.ipa | grep -E "\.appex/|Info.plist" | head -20
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BubbleTranslator-ipa
+          path: BubbleTranslator.ipa
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xcodebuild-log
+          path: build/xcodebuild.log
+          if-no-files-found: ignore
