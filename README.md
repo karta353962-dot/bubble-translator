@@ -1,6 +1,8 @@
 # 追星 AI 即時翻譯助手（第一階段：技術驗證版）
 
-規格見 [docs/SPEC.md](docs/SPEC.md)。驗證結果填寫在 [docs/VALIDATION.md](docs/VALIDATION.md)。
+**目前進度與下一步：[docs/HANDOFF.md](docs/HANDOFF.md)**（換電腦或開新的工作階段時，請先讀這份）
+
+規格見 [docs/SPEC.md](docs/SPEC.md)。驗證結果填寫在 [docs/VALIDATION.md](docs/VALIDATION.md)。流程示意預覽：[docs/preview.html](docs/preview.html)。
 
 > 目前只有 **Mock 模擬翻譯**，不會呼叫任何 AI API。
 > 骨架**尚未在實機上驗證**；V1–V6 全部通過前，任何功能都不算「實機成功」。
