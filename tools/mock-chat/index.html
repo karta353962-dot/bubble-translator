@@ -306,9 +306,11 @@
   }
 
   setInterval(() => {
-    $("status").textContent = running
-      ? `執行中 · 下一則約 ${Math.max(0, Math.round((nextAt - Date.now()) / 1000))} 秒後 · 已送出 ${sent.length} 筆`
-      : `已暫停 · 已送出 ${sent.length} 筆`;
+    // 藝人文字訊息數（不含貼圖、圖片、粉絲訊息）＝ App 應該翻譯的則數，可與 PiP 的 #編號 對照
+    const artistText = sent.filter(s => !/\t(sticker|photo|fan)/.test(s)).length;
+    $("status").textContent = (running
+      ? `執行中 · 下一則約 ${Math.max(0, Math.round((nextAt - Date.now()) / 1000))} 秒後`
+      : `已暫停`) + ` · 已送出 ${sent.length} 筆，其中藝人文字 ${artistText} 則（應翻譯）`;
     $("btnToggle").textContent = running ? "暫停" : "繼續";
   }, 500);
 
