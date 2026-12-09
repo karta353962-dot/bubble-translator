@@ -86,6 +86,20 @@ struct FrameDiffer {
         return n > 0 ? Double(total / Float(n)) : 0
     }
 
+    /// 亮度差超過 `cellDelta` 的格點數（排除動畫區）。
+    /// 平均差會被大片沒變的區域稀釋：聊天室還沒滿、沒有捲動時，只多一個白色短氣泡，
+    /// 平均差常低於變化門檻；用「有幾格明顯變了」補抓這種局部變化。
+    static func changedCells(_ a: [Float], _ b: [Float], excluding mask: [Bool]? = nil,
+                             cellDelta: Float = 0.05) -> Int {
+        guard a.count == b.count else { return 0 }
+        var n = 0
+        for i in a.indices where abs(a[i] - b[i]) > cellDelta {
+            if let mask, i < mask.count, mask[i] { continue }
+            n += 1
+        }
+        return n
+    }
+
     static func formatName(_ format: OSType) -> String {
         switch format {
         case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange: return "420f"

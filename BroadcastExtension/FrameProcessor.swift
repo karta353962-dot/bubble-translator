@@ -91,11 +91,48 @@ final class FrameProcessor {
 
         // 2) 穩定後與上次輸出比較，有效變化才輸出
         let change = lastEmittedSignature.map { FrameDiffer.distance($0, signature, excluding: mask) } ?? 1
-        guard change > config.changeThreshold else { return }
+        let cells = lastEmittedSignature.map { FrameDiffer.changedCells($0, signature, excluding: mask) } ?? 0
+        guard change > config.changeThreshold || cells >= Self.localChangeCells else {
+            reemitIfAnimatedRegionMoved(pixelBuffer, signature: signature, mask: mask, roi: roi,
+                                        width: width, height: height, now: now)
+            return
+        }
 
         if emit(pixelBuffer, roi: roi, width: width, height: height, forced: false) {
             lastEmittedSignature = signature
-            DebugLog.log(String(format: "emit seq=%d change=%.4f animatedCells=%d", seq, change, animation.animatedCount))
+            noteEmit(mask: mask, now: now)
+            DebugLog.log(String(format: "emit seq=%d change=%.4f cells=%d animatedCells=%d",
+                                seq, change, cells, animation.animatedCount))
+        }
+    }
+
+    /// 局部變化：明顯變動的格點數達到此值也算有效變化（一個短氣泡約 10–20 格）
+    private static let localChangeCells = 8
+
+    private var maskAtEmit: [Bool] = []
+    private var lastEmitAt: TimeInterval = 0
+    private var reemitted = true
+
+    private func noteEmit(mask: [Bool], now: TimeInterval) {
+        maskAtEmit = mask
+        lastEmitAt = now
+        reemitted = false
+    }
+
+    /// 動畫區是用最近幾次取樣學出來的，畫面剛捲動時會短暫停在貼圖「原本」的位置，
+    /// 剛好蓋住捲上來的新訊息，App 就把那行當貼圖略過。畫面靜止後動畫區跟上新位置，
+    /// 但畫面沒有新變化就不會再輸出。所以輸出後若動畫區明顯移動，補輸出一次（每次輸出最多一次）。
+    private func reemitIfAnimatedRegionMoved(_ pixelBuffer: CVPixelBuffer, signature: [Float], mask: [Bool],
+                                             roi: CGRect, width: Int, height: Int, now: TimeInterval) {
+        guard !reemitted, now - lastEmitAt >= 1, maskAtEmit.count == mask.count else { return }
+        let moved = zip(maskAtEmit, mask).filter { $0 && !$1 }.count
+        guard moved >= 4 else { return }
+        reemitted = true
+        if emit(pixelBuffer, roi: roi, width: width, height: height, forced: false) {
+            lastEmittedSignature = signature
+            maskAtEmit = mask
+            DebugLog.log(String(format: "re-emit seq=%d (animated region moved, %d cells freed) animatedCells=%d",
+                                seq, moved, animation.animatedCount))
         }
     }
 
@@ -111,6 +148,7 @@ final class FrameProcessor {
         lastForcedEmit = now
         if emit(pixelBuffer, roi: roi, width: width, height: height, forced: true) {
             lastEmittedSignature = signature
+            noteEmit(mask: mask, now: now)
             stats.update { $0.forcedEmits += 1 }
             DebugLog.log(String(format: "forced emit seq=%d (unstable %.1fs) change=%.4f animatedCells=%d",
                                 seq, now - since, change, animation.animatedCount))
