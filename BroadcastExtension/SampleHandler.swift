@@ -14,7 +14,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         DebugLog.process = "ext"
-        DebugLog.log("broadcastStarted appGroup=\(AppGroup.identifier) source=\(AppGroup.source) available=\(AppGroup.isAvailable) mem=\(String(format: "%.1f", MemoryUsage.footprintMB()))MB")
+        DebugLog.log("broadcastStarted appGroup=\(AppGroup.identifier) available=\(AppGroup.isAvailable) [\(AppGroup.diagnostics.replacingOccurrences(of: "\n", with: " | "))] mem=\(String(format: "%.1f", MemoryUsage.footprintMB()))MB")
         AppGroup.defaults.set(false, forKey: SharedKey.stopRequested)
         stats.update { $0.state = .running }
         startStatsTimer()

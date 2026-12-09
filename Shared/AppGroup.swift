@@ -19,38 +19,64 @@ enum AppGroup {
     /// 解析來源，寫入日誌供除錯。
     private(set) static var source = "unresolved"
 
+    /// 診斷用：描述檔授予的 group，以及每個候選 ID 是否拿得到容器。
+    private(set) static var profileGroups: [String] = []
+    private(set) static var probeResults: [(id: String, ok: Bool)] = []
+    private(set) static var profileFound = false
+
     private static func resolveIdentifier() -> String {
         let declared = Bundle.main.object(forInfoDictionaryKey: "AppGroupIdentifier") as? String
-        if let granted = ProvisioningProfile.applicationGroups(), !granted.isEmpty {
-            source = "embedded.mobileprovision"
-            if let declared, granted.contains(declared) { return declared }
-            // 側載工具改寫後的 ID 通常仍包含原本的 ID 字串
-            if let declared, let match = granted.first(where: { $0.contains(declared) || declared.contains($0) }) {
-                return match
-            }
-            return granted[0]
+            ?? "group.com.kfansg86.bubbletranslator"
+        let info = ProvisioningProfile.read()
+        profileFound = info.found
+        profileGroups = info.groups
+
+        // 候選順序：與宣告相同 → 包含宣告字串（側載工具改寫）→ 其他授予的 → 宣告值本身
+        var candidates: [String] = []
+        if profileGroups.contains(declared) { candidates.append(declared) }
+        candidates += profileGroups.filter { $0 != declared && ($0.contains(declared) || declared.contains($0)) }
+        candidates += profileGroups.filter { !candidates.contains($0) }
+        if !candidates.contains(declared) { candidates.append(declared) }
+
+        let fm = FileManager.default
+        probeResults = candidates.map { ($0, fm.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil) }
+        if let hit = probeResults.first(where: { $0.ok }) {
+            source = profileGroups.contains(hit.id) ? "embedded.mobileprovision" : "Info.plist"
+            return hit.id
         }
-        source = "Info.plist"
-        return declared ?? "group.com.kfansg86.bubbletranslator"
+        source = profileFound ? "描述檔有 \(profileGroups.count) 個 group，皆不可用" : "找不到描述檔"
+        return candidates.first ?? declared
+    }
+
+    /// 顯示在測試頁的一段診斷文字。
+    static var diagnostics: String {
+        _ = identifier  // 確保已解析
+        var lines = ["來源：\(source)", "Bundle：\(Bundle.main.bundleIdentifier ?? "?")"]
+        lines.append("描述檔：\(profileFound ? "有" : "無")，授予 group：\(profileGroups.isEmpty ? "（無）" : profileGroups.joined(separator: ", "))")
+        for p in probeResults { lines.append("\(p.ok ? "✓" : "✗") \(p.id)") }
+        return lines.joined(separator: "\n")
     }
 }
 
 enum ProvisioningProfile {
     /// 從 embedded.mobileprovision（CMS 包裝的 plist）取出 application-groups。
     static func applicationGroups() -> [String]? {
+        let groups = read().groups
+        return groups.isEmpty ? nil : groups
+    }
+
+    /// found：bundle 內有可解析的描述檔；groups：其中授予的具體 group（排除萬用字元）。
+    static func read() -> (found: Bool, groups: [String]) {
         guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
               let data = try? Data(contentsOf: url),
               let start = data.range(of: Data("<?xml".utf8)),
-              let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex)
-        else { return nil }
+              let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex),
+              let plist = try? PropertyListSerialization.propertyList(
+                  from: data.subdata(in: start.lowerBound..<end.upperBound), format: nil) as? [String: Any]
+        else { return (false, []) }
 
-        let plistData = data.subdata(in: start.lowerBound..<end.upperBound)
-        guard let plist = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
-              let entitlements = plist["Entitlements"] as? [String: Any],
-              let groups = entitlements["com.apple.security.application-groups"] as? [String]
-        else { return nil }
-
-        let concrete = groups.filter { !$0.contains("*") }
-        return concrete.isEmpty ? nil : concrete
+        let entitlements = plist["Entitlements"] as? [String: Any] ?? [:]
+        let groups = entitlements["com.apple.security.application-groups"] as? [String] ?? []
+        return (true, groups.filter { !$0.contains("*") })
     }
 }

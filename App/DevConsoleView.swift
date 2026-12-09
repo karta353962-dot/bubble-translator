@@ -93,6 +93,10 @@ private struct DevConsoleContent: View {
         Section("狀態") {
             row("App Group", AppGroup.isAvailable ? "可用（\(AppGroup.source)）" : "⚠ 不可用")
             row("Group ID", AppGroup.identifier)
+            Text(AppGroup.diagnostics)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(AppGroup.isAvailable ? Color.secondary : Color.orange)
+                .textSelection(.enabled)
             if let s = controller.extensionStats {
                 row("擴充程式", "\(s.state.rawValue)\(controller.isExtensionAlive ? "" : "（無心跳）")")
                 row("影格 收到/取樣/輸出", "\(s.framesSeen) / \(s.framesSampled) / \(s.framesEmitted)")

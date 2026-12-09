@@ -70,7 +70,7 @@ final class LiveTranslationController: ObservableObject {
         router.register(mock)
         router.register(AppleTranslationProvider())
 
-        DebugLog.log("app launch appGroup=\(AppGroup.identifier) source=\(AppGroup.source) available=\(AppGroup.isAvailable)")
+        DebugLog.log("app launch appGroup=\(AppGroup.identifier) available=\(AppGroup.isAvailable)\n\(AppGroup.diagnostics)")
         DispatchQueue.global(qos: .utility).async { VisionOCR.logSupportedLanguages() }
 
         wirePipeline()
