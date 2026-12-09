@@ -70,9 +70,18 @@ final class ScreenPipeline {
         case .reset(let n): summary = "reset(\(n))"
         case .appended(let m): summary = "new(\(m.count))"
         }
-        DebugLog.log(String(format: "frame %d%@ ocr=%.0fms lines=%d bubbles=%d imageText=%d animatedDropped=%d mask=%@ → %@",
-                            meta.seq, meta.forced == true ? "(forced)" : "", ocrMs, lines.count, parsed.bubbles.count,
-                            imageBlocks, parsed.animatedLinesDropped, mask == nil ? "no" : "yes", summary))
+        DebugLog.log(String(format: "frame %d%@ ocr=%.0fms lines=%d header=%d bubbles=%d imageText=%d animatedDropped=%d mask=%@ → %@",
+                            meta.seq, meta.forced == true ? "(forced)" : "", ocrMs, lines.count, parsed.headerLinesDropped,
+                            parsed.bubbles.count, imageBlocks, parsed.animatedLinesDropped, mask == nil ? "no" : "yes", summary))
+        switch outcome {
+        case .scrolled, .reset:
+            // 方便從日誌判斷是真的捲動，還是對齊失敗
+            let screenTail = parsed.bubbles.suffix(4).map { String($0.text.prefix(16)) }.joined(separator: " | ")
+            let historyTail = dedup.history.suffix(4).map { String($0.text.prefix(16)) }.joined(separator: " | ")
+            DebugLog.log("  screen…: \(screenTail)")
+            DebugLog.log("  history…: \(historyTail)")
+        default: break
+        }
 
         onReport?(FrameReport(seq: meta.seq, capturedAt: meta.capturedAt, ocrMs: ocrMs, lineCount: lines.count,
                               bubbleCount: parsed.bubbles.count, imageTextBlocks: imageBlocks,

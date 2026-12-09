@@ -29,6 +29,8 @@ struct ParseResult {
     var bubbles: [ChatBubble]
     /// 落在動畫區（動態貼圖、影片）而被略過的行數；這些文字每格都可能不同，不能參與去重
     var animatedLinesDropped: Int
+    /// ARTIST 標籤、暱稱、頭像字等被排除的行數
+    var headerLinesDropped: Int = 0
 }
 
 /// 把 OCR 行組合成聊天氣泡，判斷說話者，並分出「圖片文字」。
@@ -41,6 +43,10 @@ struct ChatParser {
     var imageTextHeightRatio: Double = 0.72
     /// 一般訊息的字高（跨影格平滑）
     private(set) var typicalLineHeight: Double?
+    /// 頭像欄：右緣在此之左的短字（頭像上的字）不是訊息
+    var avatarColumnMaxX: Double = 0.16
+    /// 曾出現在「ARTIST」標籤旁的暱稱（正規化後），之後即使標籤沒被辨識到也能排除
+    private(set) var knownNames: [String] = []
 
     private static let timestampPattern = try! NSRegularExpression(
         pattern: #"^\s*((오전|오후|AM|PM|上午|下午)\s*)?\d{1,2}:\d{2}\s*((오전|오후|AM|PM))?\s*$"#,
@@ -50,10 +56,11 @@ struct ChatParser {
 
     mutating func parse(_ lines: [OCRLine], animated: AnimatedGrid?) -> ParseResult {
         var dropped = 0
-        let kept = lines.filter { line in
+        let candidates = lines.filter { line in
             if let animated, animated.covers(line.box) { dropped += 1; return false }
             return isMessageLine(line)
         }.sorted { $0.box.minY < $1.box.minY }
+        let (kept, headerCount) = removeHeaders(candidates)
 
         updateTypicalHeight(kept)
 
@@ -72,7 +79,72 @@ struct ChatParser {
                                           speaker: speaker(for: side), kind: kind))
             }
         }
-        return ParseResult(bubbles: bubbles, animatedLinesDropped: dropped)
+        return ParseResult(bubbles: bubbles, animatedLinesDropped: dropped, headerLinesDropped: headerCount)
+    }
+
+    // MARK: - 標頭（ARTIST 標籤、暱稱、頭像字）
+
+    /// 藝人訊息上方的「ARTIST 標籤 + 暱稱」與頭像上的字每則都會重複出現，
+    /// 而且暱稱常含特殊符號、OCR 結果不穩定，留著會被當成訊息翻譯，也會干擾去重對齊。
+    private mutating func removeHeaders(_ lines: [OCRLine]) -> ([OCRLine], Int) {
+        let badges = lines.filter { Self.isBadge($0.text) }
+        var drop = Set<Int>()
+        for (index, line) in lines.enumerated() {
+            if Self.isBadge(line.text) || Self.startsWithBadge(line.text) { drop.insert(index); continue }
+            // 與標籤同一列、在標籤右側 → 暱稱
+            if badges.contains(where: { Self.sameRow($0.box, line.box) && line.box.minX >= $0.box.midX }) {
+                rememberName(line.text)
+                drop.insert(index); continue
+            }
+            if isKnownName(line.text) { drop.insert(index); continue }
+            // 頭像上的字（例如頭像是文字圖）
+            if line.box.maxX < avatarColumnMaxX && line.text.trimmingCharacters(in: .whitespaces).count <= 2 {
+                drop.insert(index)
+            }
+        }
+        let kept = lines.enumerated().filter { !drop.contains($0.offset) }.map(\.element)
+        return (kept, drop.count)
+    }
+
+    private static func latinOnly(_ text: String) -> String {
+        String(text.uppercased().unicodeScalars.filter { (0x41...0x5A).contains($0.value) }.map(Character.init))
+    }
+
+    /// 「ARTIST」標籤（容許 1 個字元的 OCR 誤差，例如 ARTlST）
+    static func isBadge(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count <= 10 else { return false }
+        let letters = latinOnly(trimmed)
+        guard letters.count >= 5, letters.count <= 7 else { return false }
+        return MessageDeduplicator.levenshtein(letters, "ARTIST") <= 1
+    }
+
+    /// OCR 把標籤和暱稱讀成同一行：「ARTIST 하루 ✿」
+    static func startsWithBadge(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard trimmed.count <= 30, let first = trimmed.split(separator: " ").first else { return false }
+        return isBadge(String(first)) && trimmed.count > first.count
+    }
+
+    static func sameRow(_ a: CGRect, _ b: CGRect) -> Bool {
+        let overlap = min(a.maxY, b.maxY) - max(a.minY, b.minY)
+        return overlap > min(a.height, b.height) * 0.4
+    }
+
+    private mutating func rememberName(_ text: String) {
+        let key = MessageDeduplicator.normalize(text)
+        guard !key.isEmpty, !isKnownName(text) else { return }
+        knownNames.append(key)
+        if knownNames.count > 20 { knownNames.removeFirst() }
+    }
+
+    private func isKnownName(_ text: String) -> Bool {
+        let key = MessageDeduplicator.normalize(text)
+        guard !key.isEmpty, key.count <= 20 else { return false }
+        return knownNames.contains { name in
+            let longest = max(name.count, key.count)
+            return Double(MessageDeduplicator.levenshtein(name, key)) / Double(longest) <= 0.34
+        }
     }
 
     private func kind(of line: OCRLine) -> MessageKind {

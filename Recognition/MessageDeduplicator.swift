@@ -10,9 +10,9 @@ struct ChatMessage: Identifiable {
     let firstSeen: Date
 }
 
-/// 以「序列對齊」找出真正的新訊息：
-/// - 畫面序列完全落在歷史內 → 只是捲動，不翻譯
-/// - 畫面尾端超出歷史最後一則 → 超出部分才是新訊息
+/// 以「序列對齊」（容錯的局部對齊，見 align）找出真正的新訊息：
+/// - 畫面對齊到歷史中段 → 只是捲動，不翻譯
+/// - 畫面對齊到歷史最後一則 → 之後的部分才是新訊息
 /// - 相同文字連續出現且數量增加 → 也視為新訊息
 /// - 完全對不上（切換聊天室）→ 重設基準，不翻譯既有內容
 final class MessageDeduplicator {
@@ -44,37 +44,68 @@ final class MessageDeduplicator {
             return .baseline(count: screen.count)
         }
 
-        // 找出最佳對齊：(畫面索引 i, 歷史索引 h, 往前連續相符長度 run)
-        var best: (i: Int, h: Int, run: Int)?
-        for i in screen.indices {
-            for h in history.indices where similar(screen[i], history[h]) {
-                var run = 1
-                while i - run >= 0, h - run >= 0, similar(screen[i - run], history[h - run]) { run += 1 }
-                if let b = best {
-                    let better = run > b.run
-                        || (run == b.run && h > b.h)
-                        || (run == b.run && h == b.h && i > b.i)
-                    if better { best = (i, h, run) }
-                } else {
-                    best = (i, h, run)
-                }
-            }
-        }
-
-        guard let match = best else {
+        switch align(screen) {
+        case .none:
             history = screen
             return .reset(count: screen.count)
-        }
-
-        let tail = Array(screen[(match.i + 1)...])
-        if match.h == history.count - 1 {
+        case .scrolled:
+            // 畫面對齊到歷史中段 → 使用者往上捲動。保守處理：不翻譯。
+            return .scrolled
+        case .atEnd(let consumed):
+            let tail = Array(screen[consumed...])
             guard !tail.isEmpty else { return .unchanged }
             history.append(contentsOf: tail)
             if history.count > capacity { history.removeFirst(history.count - capacity) }
             return .appended(tail)
         }
-        // 對齊到歷史中段 → 使用者往上捲動（或 OCR 不穩定）。保守處理：不翻譯。
+    }
+
+    enum Alignment: Equatable {
+        /// 畫面與歷史完全對不上
+        case none
+        /// 畫面落在歷史中段
+        case scrolled
+        /// 畫面前 consumed 則對齊到歷史尾端，之後的是新訊息
+        case atEnd(consumed: Int)
+    }
+
+    /// 局部序列對齊（Smith-Waterman）：容許中間有一兩則 OCR 誤讀、漏讀或多讀，
+    /// 不會因為單一則不穩定就誤判成捲動。
+    /// - 相符 +2、不符 -2、跳過一則 -1；分數歸零即重新起算（兩端都可自由開始）
+    /// - 「結束在歷史最後一則」的最佳分數 ≥「畫面全部用完」的最佳分數 → 畫面在最底端
+    func align(_ screen: [ChatMessage]) -> Alignment {
+        let n = screen.count, m = history.count
+        guard n > 0, m > 0 else { return .none }
+        var dp = [[Int]](repeating: [Int](repeating: 0, count: m + 1), count: n + 1)
+        var best = 0
+        for i in 1...n {
+            for h in 1...m {
+                let diag = dp[i - 1][h - 1] + matchScore(screen[i - 1], history[h - 1])
+                let v = max(0, diag, dp[i - 1][h] - 1, dp[i][h - 1] - 1)
+                dp[i][h] = v
+                best = max(best, v)
+            }
+        }
+        guard best >= 2 else { return .none }
+
+        // 對齊到歷史尾端：取分數最高者；同分取較大的 i（新訊息較少，較保守）
+        var endScore = 0, consumed = 0
+        for i in 1...n where dp[i][m] >= endScore {
+            endScore = dp[i][m]; consumed = i
+        }
+        let fullScore = (1...m).map { dp[n][$0] }.max() ?? 0
+        if endScore >= 2 && endScore >= fullScore { return .atEnd(consumed: consumed) }
         return .scrolled
+    }
+
+    /// 相同 +2；OCR 讀錯一兩個字的「大概相同」+1；不同 -2
+    private func matchScore(_ a: ChatMessage, _ b: ChatMessage) -> Int {
+        if similar(a, b) { return 2 }
+        if a.speaker != b.speaker && a.speaker != .unknown && b.speaker != .unknown { return -2 }
+        let x = a.normalized, y = b.normalized
+        guard min(x.count, y.count) >= 3 else { return -2 }
+        let longest = max(x.count, y.count)
+        return Double(Self.levenshtein(x, y)) / Double(longest) <= 0.4 ? 1 : -2
     }
 
     private func similar(_ a: ChatMessage, _ b: ChatMessage) -> Bool {
