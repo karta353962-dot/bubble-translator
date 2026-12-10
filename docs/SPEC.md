@@ -310,16 +310,34 @@ protocol OverlayPresenter { func show(_ state: OverlayState) }
 
 ---
 
-## 4. 直播語音翻譯（只預留，第一階段不實作）
+## 4. 直播語音翻譯（第三階段，v15 已實作、待實機測試）
 
-- 擴充程式的 `processSampleBuffer` 會先把 `.audioApp` 分流到 `AudioCaptureSource`。第一階段**只記錄音量與取樣格式**到 debug 日誌，用來驗證能否收到音訊。
-- 優先擷取 App 內部音訊（`.audioApp`），**不使用麥克風重新收音**。
-- 需實機驗證：
-  - ⚠️ 戴耳機（有線、AirPods）時 `.audioApp` 是否仍有資料。依 ReplayKit 的設計應該有，但必須逐一測試 Weverse、Instagram、YouTube、TikTok、Bubble。
-  - ⚠️ 部分 App 的受保護內容（DRM）可能被排除在擷取之外，影像會變黑、音訊會靜音。
-  - ⚠️ `SFSpeechRecognizer` 在擴充程式 50 MB 的記憶體限制下能否運作。備選方案：把 16 kHz 單聲道 PCM 經 App Group 環狀緩衝區傳給主 App 辨識。
-  - ⚠️ 韓文裝置端辨識：`supportsOnDeviceRecognition`／iOS 26 `SpeechTranscriber` 的語系清單。
-- 辨識結果以 `SourceSegment(mode: .live)` 送進同一個 TranslatorCore，字幕使用同一個 PiP 渲染器（換成字幕版型）。
+使用者決定（2026-12-11）：
+- 平台先以 **YouTube** 為主。實測 YouTube 的 `.audioApp` 收得到（peak 0.4–1.0）。
+- 「翻譯來源」**二擇一**：泡泡聊天室（畫面文字）或直播語音（App 音訊）。直播模式時擴充程式不處理畫面，避免把 YouTube 的留言、標題誤當訊息翻譯。
+- 兩種辨識方式**都做、可切換**，實測後再決定預設值。
+- 字幕只顯示**中文**最近 **2～3 句**（沿用「顯示」設定，可改中韓對照）。
+
+流程：
+1. 擴充程式（`LiveAudioWriter`）把 `.audioApp`（實測 44.1 kHz 雙聲道 16-bit big-endian）轉成 16 kHz 單聲道 Int16。轉檔用區間平均降頻，兼做簡易抗混疊。
+2. 每 0.5 秒寫成一個片段到 App Group 的 `audio/`（`AudioChunkStore`），再發 `audioReady` 通知。主 App 沒在讀時，最多保留約 20 秒。
+3. 主 App 的 `LiveAudioReceiver` 依序讀取、讀完刪除，交給目前的辨識引擎。語音辨識放在主 App，避開擴充程式 50 MB 的記憶體上限。
+4. 兩種辨識引擎：
+   - **iPhone 內建**（`AppleSpeechLiveEngine`）：
+     - 使用 `SFSpeechRecognizer` ko-KR；裝置支援時只用本機辨識。
+     - 斷句：辨識文字約 1 秒沒變化，或一句超過 15 秒／50 字，就結束這一句，並立刻開新請求接續後面的聲音。
+     - 每句以 `SourceSegment(mode: .live)` 走原本的翻譯流程（AI 為主、3 秒先機翻）。
+   - **Gemini 聽寫**（`GeminiAudioLiveEngine`）：
+     - 在 6 秒之後找最安靜的 0.3 秒當切點；停頓夠明顯就切，否則最晚 10 秒在最安靜處切。
+     - 每段編成 WAV，以 OpenAI 相容格式的 `input_audio` 送出，一次完成聽寫加翻譯。輸出格式為 `KO:`／`ZH:`，沒有人說話時回 `NONE`。
+     - 幾乎無聲的段落不送出。每段至少 6 秒，所以每分鐘最多 10 次，符合預設的 AI 每分鐘上限。請求可以重疊，字幕仍依原本順序顯示。
+5. 需要的權限：語音辨識（`NSSpeechRecognitionUsageDescription`），不使用麥克風。
+
+待實機確認：
+- ⚠️ 主 App 在背景時（PiP 顯示中），`SFSpeechRecognizer` 能否持續辨識。
+- ⚠️ 韓文本機辨識是否支援（設定頁會顯示「韓文本機辨識」或「需連網辨識」）。
+- ⚠️ 兩種方式的準確度與延遲。預估 iPhone 內建慢 2～4 秒；Gemini 聽寫慢 8～12 秒，每小時約用掉 360–600 次 AI 額度。每日上限預設 400 次，可能不夠看完一場直播。
+- ⚠️ 戴耳機時是否仍收得到；其他 App（Weverse、Instagram、TikTok）是否可用，或會因 DRM 而靜音。
 
 ## 5. 回覆翻譯（中→韓，只預留）
 
