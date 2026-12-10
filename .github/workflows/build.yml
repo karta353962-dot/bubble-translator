@@ -9,7 +9,7 @@ on:
         description: "編譯機（排不到時換另一種）"
         type: choice
         default: macos-15-intel
-        options: [macos-15-intel, macos-15, macos-14]
+        options: [macos-15-intel, macos-15, macos-26, macos-latest]
 
 jobs:
   build:
