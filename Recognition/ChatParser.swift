@@ -33,6 +33,10 @@ struct ParseResult {
     var headerLinesDropped: Int = 0
     /// 緊貼 PiP 上緣、或有幾行落在動畫區，可能不完整而暫緩輸出的氣泡數
     var occludedBubbles: Int = 0
+    /// 貼近 ROI 下緣、但字高完整而保留的行數
+    var bottomEdgeKept: Int = 0
+    /// 貼近 ROI 下緣、字高不完整（被裁切）而丟棄的行數
+    var bottomEdgeDropped: Int = 0
 }
 
 /// 把 OCR 行組合成聊天氣泡，判斷說話者，並分出「圖片文字」。
@@ -59,7 +63,7 @@ struct ChatParser {
     /// - occluder: PiP 懸浮視窗在畫面中的位置。緊貼在它上緣的氣泡可能還有幾行被它蓋住，
     ///   先不輸出，等訊息往上捲、完整露出後再翻，避免只翻到半則。
     mutating func parse(_ lines: [OCRLine], animated: AnimatedGrid?, occluder: CGRect? = nil) -> ParseResult {
-        var dropped = 0
+        var dropped = 0, edgeKept = 0, edgeDropped = 0
         /// 被動畫區略過、但看起來是訊息文字的行：它所屬的氣泡此刻不完整
         var droppedTextBoxes: [CGRect] = []
         let candidates = lines.filter { line in
@@ -68,7 +72,15 @@ struct ChatParser {
                 if isMessageLine(line) { droppedTextBoxes.append(line.box) }
                 return false
             }
-            return isMessageLine(line)
+            guard isMessageLine(line) else { return false }
+            // 貼近下緣：最新一則常落在這裡（輸入列高度變動、網址列縮放）。
+            // 字高完整就是整行都看得到，照常保留；字高不足才是被裁掉一半的行。
+            if line.box.maxY > 1 - edgeMargin {
+                if isCompleteBottomLine(line) { edgeKept += 1; return true }
+                edgeDropped += 1
+                return false
+            }
+            return true
         }.sorted { $0.box.minY < $1.box.minY }
         let (kept, headerCount) = removeHeaders(candidates)
 
@@ -112,7 +124,14 @@ struct ChatParser {
             }
         }
         return ParseResult(bubbles: bubbles, animatedLinesDropped: dropped, headerLinesDropped: headerCount,
-                           occludedBubbles: occluded)
+                           occludedBubbles: occluded, bottomEdgeKept: edgeKept, bottomEdgeDropped: edgeDropped)
+    }
+
+    /// 貼近下緣的行是否完整：字高達到一般訊息字高的 85%，且沒有直接頂到影像邊界。
+    /// 被裁切的行字高會明顯變矮；還不知道一般字高時保守丟棄。
+    private func isCompleteBottomLine(_ line: OCRLine) -> Bool {
+        guard let typical = typicalLineHeight else { return false }
+        return Double(line.box.height) >= typical * 0.85 && line.box.maxY < 0.998
     }
 
     // MARK: - 標頭（ARTIST 標籤、暱稱、頭像字）
@@ -197,7 +216,8 @@ struct ChatParser {
     }
 
     private func isMessageLine(_ line: OCRLine) -> Bool {
-        if line.box.minY < edgeMargin || line.box.maxY > 1 - edgeMargin { return false }
+        // 上緣：捲出畫面的舊訊息，一律丟棄（下緣另外判斷，見 parse）
+        if line.box.minY < edgeMargin { return false }
         let text = line.text.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return false }
         let range = NSRange(text.startIndex..., in: text)

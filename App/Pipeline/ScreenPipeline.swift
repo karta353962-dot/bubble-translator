@@ -57,6 +57,7 @@ final class ScreenPipeline {
         let ocrMs = (CFAbsoluteTimeGetCurrent() - start) * 1000
 
         let visible = mask.map { m in lines.filter { !$0.box.intersects(m) } } ?? lines
+        let hiddenByPiP = lines.count - visible.count
         let parsed = parser.parse(visible, animated: meta.animated, occluder: mask)
         // 切換聊天室或整頁跳動的差異通常 > 0.3；新訊息推上來約 0.003–0.04
         let localChange = (meta.change ?? 1) < 0.12
@@ -72,9 +73,11 @@ final class ScreenPipeline {
         case .reset(let n): summary = "reset(\(n))"
         case .appended(let m): summary = "new(\(m.count))"
         }
-        DebugLog.log(String(format: "frame %d%@ ocr=%.0fms lines=%d header=%d bubbles=%d nearPiP=%d imageText=%d animatedDropped=%d mask=%@ → %@",
+        DebugLog.log(String(format: "frame %d%@ ocr=%.0fms lines=%d header=%d bubbles=%d nearPiP=%d underPiP=%d bottomEdge=%d/%d imageText=%d animatedDropped=%d mask=%@ → %@",
                             meta.seq, meta.forced == true ? "(forced)" : "", ocrMs, lines.count, parsed.headerLinesDropped,
-                            parsed.bubbles.count, parsed.occludedBubbles, imageBlocks, parsed.animatedLinesDropped, mask == nil ? "no" : "yes", summary))
+                            parsed.bubbles.count, parsed.occludedBubbles, hiddenByPiP,
+                            parsed.bottomEdgeKept, parsed.bottomEdgeDropped,
+                            imageBlocks, parsed.animatedLinesDropped, mask == nil ? "no" : "yes", summary))
         switch outcome {
         case .scrolled, .reset:
             // 方便從日誌判斷是真的捲動，還是對齊失敗
