@@ -5,6 +5,8 @@ enum DarwinNotification: String, CaseIterable {
     case frameReady
     case broadcastStarted
     case broadcastFinished
+    /// 直播模式：有新的音訊片段（AudioChunkStore）
+    case audioReady
 
     var name: String { "\(AppGroup.identifier).\(rawValue)" }
 }

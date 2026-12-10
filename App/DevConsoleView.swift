@@ -40,7 +40,9 @@ private struct DevConsoleContent: View {
 
     private var stepsSection: some View {
         Section("使用步驟") {
-            Text("① 啟動 PiP　② 開啟「即時翻譯」　③ 點廣播按鈕 → 開始廣播　④ 切到 Bubble 聊天室，不要再碰手機")
+            Text(controller.isLiveMode
+                 ? "① 啟動 PiP　② 開啟「即時翻譯」　③ 點廣播按鈕 → 開始廣播　④ 切到 YouTube 播放韓文影片或直播（不要靜音）"
+                 : "① 啟動 PiP　② 開啟「即時翻譯」　③ 點廣播按鈕 → 開始廣播　④ 切到 Bubble 聊天室，不要再碰手機")
                 .font(.footnote)
         }
     }
@@ -82,6 +84,27 @@ private struct DevConsoleContent: View {
 
     private var broadcastSection: some View {
         Section("螢幕廣播") {
+            Picker("翻譯來源", selection: $controller.settings.sourceMode) {
+                ForEach(CaptureMode.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .disabled(controller.translationEnabled)
+            if controller.isLiveMode {
+                Picker("語音辨識", selection: $controller.settings.liveEngine) {
+                    ForEach(LiveEngineKind.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .disabled(controller.translationEnabled)
+                Text(controller.settings.liveEngine.footnote).font(.footnote).foregroundStyle(.secondary)
+                if controller.settings.liveEngine == .apple {
+                    row("語音辨識權限", controller.speechStatusText)
+                } else if !controller.aiConfigured {
+                    Text("⚠ Gemini 聽寫需要先在下方「AI 翻譯」填好金鑰").font(.footnote).foregroundStyle(.orange)
+                }
+            }
+            if controller.translationEnabled {
+                Text("要切換來源，請先關閉「即時翻譯」").font(.footnote).foregroundStyle(.secondary)
+            }
             Toggle("即時翻譯", isOn: Binding(
                 get: { controller.translationEnabled },
                 set: { controller.setTranslationEnabled($0) }))
@@ -111,7 +134,7 @@ private struct DevConsoleContent: View {
                 row("畫面", "\(s.frameSize) \(s.pixelFormat) 方向\(s.orientation)")
                 row("擴充記憶體", String(format: "%.1f MB（峰值 %.1f）", s.memoryMB, s.peakMemoryMB))
                 row("動畫區格數 / 保底輸出", "\(s.animatedCells) / \(s.forcedEmits)")
-                row("App 音訊（預留）", s.audioAppBuffers > 0
+                row("App 音訊", s.audioAppBuffers > 0
                     ? String(format: "%d 包 %@ 峰值 %.2f", s.audioAppBuffers, s.audioAppFormat, s.audioAppPeak)
                     : "無資料")
             } else {
@@ -125,6 +148,9 @@ private struct DevConsoleContent: View {
             row("動畫區略過文字 / 圖片文字略過", "\(m.animatedLinesDropped) / \(m.imageTextSkipped)")
             row("延遲 P50 / P90", latencyText(m))
             row("譯文來源 AI / 先機翻後換 AI / 只有機翻", "\(m.aiDirect) / \(m.aiUpgraded) / \(m.machineOnly)")
+            if controller.isLiveMode {
+                row("直播 辨識句數 / 無人聲略過", "\(m.liveUtterances) / \(m.liveSilent)")
+            }
         }
     }
 

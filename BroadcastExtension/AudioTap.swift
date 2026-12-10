@@ -1,8 +1,8 @@
 import CoreMedia
 import AudioToolbox
 
-/// 第一階段只統計 ReplayKit 音訊（驗證 V15：喇叭／耳機時 .audioApp 是否有資料）。
-/// 第二階段會在這裡把 PCM 轉送給語音辨識（見 Shared/AudioSampleSink.swift）。
+/// 統計 ReplayKit 音訊（V15：喇叭／耳機時 .audioApp 是否有資料）；
+/// 直播模式時把 App 音訊交給 LiveAudioWriter 轉檔，主 App 再做語音辨識。
 final class AudioTap {
     enum Source { case app, mic }
 
@@ -11,7 +11,16 @@ final class AudioTap {
     private var buffersSinceLog = 0
     private var lastLog: TimeInterval = 0
     private var formatLogged = false
-    var sink: AudioSampleSink?
+    let liveWriter = LiveAudioWriter()
+    private let liveLock = NSLock()
+    private var liveOn = false
+    private var chunksAtLastLog = 0
+
+    /// 直播模式開關（任意執行緒呼叫）
+    var liveEnabled: Bool {
+        get { liveLock.lock(); defer { liveLock.unlock() }; return liveOn }
+        set { liveLock.lock(); liveOn = newValue; liveLock.unlock() }
+    }
 
     init(stats: ExtensionStatsBox) {
         self.stats = stats
@@ -34,7 +43,7 @@ final class AudioTap {
                 $0.audioAppBuffers += 1
                 $0.audioAppPeak = peak
             }
-            sink?.consume(sampleBuffer)
+            if liveEnabled { liveWriter.consume(sampleBuffer) }
         }
     }
 
@@ -44,7 +53,10 @@ final class AudioTap {
         guard now - lastLog >= 5 else { return }
         lastLog = now
         if buffersSinceLog > 0 {
-            DebugLog.log(String(format: "audioApp buffers=%d peak=%.3f", buffersSinceLog, peakSinceLog))
+            let chunks = liveWriter.chunksWritten
+            let live = liveEnabled ? String(format: " live chunks=%d (+%d) writeErrors=%d", chunks, chunks - chunksAtLastLog, liveWriter.writeErrors) : ""
+            chunksAtLastLog = chunks
+            DebugLog.log(String(format: "audioApp buffers=%d peak=%.3f", buffersSinceLog, peakSinceLog) + live)
         }
         buffersSinceLog = 0
         peakSinceLog = 0

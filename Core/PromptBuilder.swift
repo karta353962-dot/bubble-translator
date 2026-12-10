@@ -49,6 +49,50 @@ struct PromptBuilder {
         return Prompt(system: system, user: user)
     }
 
+    /// 直播字幕（Gemini 聽寫）：音訊直接交給模型聽寫＋翻譯。
+    func liveAudioSystemPrompt() -> String {
+        var system = """
+        你是 K-pop 直播即時字幕員。使用者會給你一段約 6～10 秒、來自韓國藝人影片或直播的音訊，可能有背景音樂、效果音或多人說話。
+        1. 聽寫音訊中「說話」的韓文內容；忽略背景音樂、歌聲與效果音。開頭或結尾被切斷的半個字可以省略。
+        2. 翻成簡短、口語、自然的台灣繁體中文字幕，保留撒嬌、玩笑的語氣；不要加註解。
+        """
+        let glossaryLines = glossary.promptLines()
+        if !glossaryLines.isEmpty {
+            system += "\n\n專有名詞與指定譯法：\n" + glossaryLines.joined(separator: "\n")
+        }
+        system += """
+
+
+        輸出格式（只輸出這兩行）：
+        KO: 韓文聽寫
+        ZH: 中文字幕
+        如果沒有人說話（只有音樂、歌聲或雜音），只輸出：NONE
+        """
+        return system
+    }
+
+    /// 解析「KO: …／ZH: …」；NONE 或沒有中文時回傳 nil。
+    static func parseLiveAudioOutput(_ content: String) -> (korean: String, chinese: String)? {
+        var korean = "", chinese = ""
+        for raw in content.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            let upper = line.uppercased()
+            if upper.hasPrefix("KO:") || upper.hasPrefix("KO：") {
+                korean = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+            } else if upper.hasPrefix("ZH:") || upper.hasPrefix("ZH：") {
+                chinese = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+            }
+        }
+        if chinese.isEmpty {
+            let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+            // 沒照格式但有內容：整段當作中文字幕
+            if trimmed.isEmpty || trimmed.uppercased().hasPrefix("NONE") { return nil }
+            return (korean, trimmed)
+        }
+        if chinese.uppercased() == "NONE" { return nil }
+        return (korean, chinese)
+    }
+
     /// 解析「[編號] 譯文」；解析失敗時整段對應到最後一則，避免遺失內容。
     static func parseNumberedOutput(_ content: String, segments: [SourceSegment]) -> [TranslatedSegment] {
         var byIndex: [Int: String] = [:]

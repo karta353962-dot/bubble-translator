@@ -38,6 +38,34 @@ final class OpenAICompatibleProvider: TranslationProvider {
     }
 
     func translate(_ request: TranslationRequest) async throws -> [TranslatedSegment] {
+        let prompt = promptBuilder.build(request)
+        let content = try await complete(messages: [
+            ["role": "system", "content": prompt.system],
+            ["role": "user", "content": prompt.user],
+        ])
+        return PromptBuilder.parseNumberedOutput(content, segments: request.segments)
+    }
+
+    /// 直播字幕（Gemini 聽寫）：送出一段 WAV，請模型聽寫韓文並翻成中文。
+    /// 沒有人說話（只有音樂、歌聲或雜音）時回傳 nil。
+    func transcribeAndTranslate(wav: Data, context: [String]) async throws -> (korean: String, chinese: String)? {
+        var text = ""
+        if !context.isEmpty {
+            text += "【前面的字幕，僅供理解，不要重複】\n" + context.map { "- \($0)" }.joined(separator: "\n") + "\n\n"
+        }
+        text += "請聽這段音訊。"
+        let content = try await complete(messages: [
+            ["role": "system", "content": promptBuilder.liveAudioSystemPrompt()],
+            ["role": "user", "content": [
+                ["type": "text", "text": text],
+                ["type": "input_audio", "input_audio": ["data": wav.base64EncodedString(), "format": "wav"]],
+            ] as [[String: Any]]],
+        ], timeout: 20)
+        return PromptBuilder.parseLiveAudioOutput(content)
+    }
+
+    /// 呼叫 /chat/completions，回傳 choices[0].message.content。
+    private func complete(messages: [[String: Any]], timeout: TimeInterval? = nil) async throws -> String {
         let config = config()
         var base = config.baseURL.trimmingCharacters(in: .whitespaces)
         while base.hasSuffix("/") { base.removeLast() }
@@ -48,31 +76,27 @@ final class OpenAICompatibleProvider: TranslationProvider {
         let apiKey = Keychain.read(account: Self.keyAccount)
         if (apiKey ?? "").isEmpty, config.costClass != .free { throw TranslationError.notConfigured("AI 金鑰") }
 
-        let prompt = promptBuilder.build(request)
         var body: [String: Any] = [
             "model": config.model,
             "temperature": 0.3,
-            "messages": [
-                ["role": "system", "content": prompt.system],
-                ["role": "user", "content": prompt.user],
-            ],
+            "messages": messages,
         ]
         let sendReasoning = config.reasoningEffort != nil && !reasoningRejected.value
         if sendReasoning, let effort = config.reasoningEffort { body["reasoning_effort"] = effort }
+        let timeout = timeout ?? config.timeout
 
         do {
-            return try await send(body, url: url, apiKey: apiKey, config: config, request: request)
+            return try await send(body, url: url, apiKey: apiKey, timeout: timeout)
         } catch TranslationError.badResponse(let detail) where sendReasoning && detail.hasPrefix("HTTP 400") {
             reasoningRejected.value = true
             DebugLog.log("reasoning_effort rejected, retrying without it: \(detail.prefix(160))")
             body.removeValue(forKey: "reasoning_effort")
-            return try await send(body, url: url, apiKey: apiKey, config: config, request: request)
+            return try await send(body, url: url, apiKey: apiKey, timeout: timeout)
         }
     }
 
-    private func send(_ body: [String: Any], url: URL, apiKey: String?, config: Config,
-                      request: TranslationRequest) async throws -> [TranslatedSegment] {
-        var urlRequest = URLRequest(url: url, timeoutInterval: config.timeout)
+    private func send(_ body: [String: Any], url: URL, apiKey: String?, timeout: TimeInterval) async throws -> String {
+        var urlRequest = URLRequest(url: url, timeoutInterval: timeout)
         urlRequest.httpMethod = "POST"
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let apiKey, !apiKey.isEmpty {
@@ -104,6 +128,6 @@ final class OpenAICompatibleProvider: TranslationProvider {
               let content = message["content"] as? String
         else { throw TranslationError.badResponse("缺少 choices[0].message.content") }
 
-        return PromptBuilder.parseNumberedOutput(content, segments: request.segments)
+        return content
     }
 }

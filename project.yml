@@ -38,6 +38,8 @@ targets:
         CFBundleAllowMixedLocalizations: true
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
+        # 直播字幕：把 YouTube 等 App 播放的韓文語音轉成文字（只辨識廣播收到的 App 音訊，不使用麥克風）
+        NSSpeechRecognitionUsageDescription: Used to turn the Korean speech in videos you play into text, so it can be translated into subtitles.
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true

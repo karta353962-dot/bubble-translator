@@ -94,14 +94,16 @@ final class OverlayRenderer {
 
         let inner = rect.insetBy(dx: b + m.padX, dy: b + m.padY)
 
-        NSAttributedString(string: state.status.label,
+        NSAttributedString(string: state.status.label(live: state.isLive),
                            attributes: [.font: m.status, .foregroundColor: state.status.color])
             .draw(with: CGRect(x: inner.minX, y: inner.minY, width: inner.width, height: m.status.lineHeight + 2),
                   options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
         let top = inner.minY + m.status.lineHeight + m.gap
 
         if state.entries.isEmpty {
-            NSAttributedString(string: "切換到 Bubble 聊天室，藝人傳來新訊息時會自動翻譯",
+            NSAttributedString(string: state.isLive
+                               ? "播放韓文影片或直播，說話內容會自動翻成字幕"
+                               : "切換到 Bubble 聊天室，藝人傳來新訊息時會自動翻譯",
                                attributes: [.font: m.hint, .foregroundColor: UIColor(white: 0.55, alpha: 1)])
                 .draw(with: CGRect(x: inner.minX, y: top + m.gap, width: inner.width, height: inner.maxY - top),
                       options: [.usesLineFragmentOrigin], context: nil)

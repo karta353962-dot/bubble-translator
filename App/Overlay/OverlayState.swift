@@ -10,6 +10,17 @@ enum OverlayStatus: Equatable {
     case stopped
     case quotaExceeded
 
+    /// 直播語音模式的狀態文字
+    func label(live: Bool) -> String {
+        guard live else { return label }
+        switch self {
+        case .waiting: return "● 聆聽中（直播語音）"
+        case .waitingFallback: return "● 聆聽中（備援：機翻）"
+        case .notStarted: return "○ 尚未開始廣播（直播語音）"
+        default: return label
+        }
+    }
+
     var label: String {
         switch self {
         case .notStarted: return "○ 尚未開始廣播"
@@ -45,6 +56,8 @@ struct OverlayState: Equatable {
     var entries: [OverlayEntry] = []
     var displayMode: DisplayMode = .chineseOnly
     var maxEntries: Int = 4
+    /// 直播語音模式（狀態列與提示文字不同）
+    var isLive = false
     var shape: OverlayShape = .wide
     var heightScale: Double = 1
     var fontScale: FontScale = .medium

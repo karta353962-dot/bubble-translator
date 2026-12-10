@@ -17,6 +17,9 @@ struct PipelineMetrics {
     var aiDirect = 0
     var aiUpgraded = 0
     var machineOnly = 0
+    /// 直播語音：辨識出的句數／無人聲而略過的片段
+    var liveUtterances = 0
+    var liveSilent = 0
     var lastOutcome = "-"
     var latenciesMs: [Double] = []
 
@@ -67,6 +70,12 @@ final class LiveTranslationController: ObservableObject {
     private var tick = 0
     private var injectedCount = 0
 
+    /// 直播語音：擴充程式的音訊片段 → 辨識引擎
+    private let liveReceiver = LiveAudioReceiver()
+    private let liveEngine = LockedValue<LiveSpeechEngine?>(nil)
+    private var appliedSource: (CaptureMode, LiveEngineKind)?
+    var isLiveMode: Bool { settings.sourceMode == .live }
+
     init() {
         DebugLog.process = "app"
         settings = AppSettings.load()
@@ -88,6 +97,8 @@ final class LiveTranslationController: ObservableObject {
         DebugLog.log("app launch appGroup=\(AppGroup.identifier) available=\(AppGroup.isAvailable)\n\(AppGroup.diagnostics)")
         DispatchQueue.global(qos: .utility).async { VisionOCR.logSupportedLanguages() }
 
+        let liveEngine = self.liveEngine
+        liveReceiver.onSamples = { samples in liveEngine.value?.feed(samples) }
         wirePipeline()
         observeExtension()
         applySettings()
@@ -106,11 +117,12 @@ final class LiveTranslationController: ObservableObject {
         if on {
             pipeline.reset()
             context.reset()
-            pipeline.setEnabled(true)
+            pipeline.setEnabled(!isLiveMode)
+            if isLiveMode { startLive() }
             let running = extensionStats?.state == .running && isExtensionAlive
             overlay.status = running ? .waiting : .notStarted
             pip.setAutoStart(true, reason: "translation enabled")
-            DebugLog.log("translation enabled")
+            DebugLog.log("translation enabled source=\(settings.sourceMode.rawValue)\(isLiveMode ? "/\(settings.liveEngine.rawValue)" : "")")
         } else {
             pip.setAutoStart(false, reason: "translation disabled")
             stopEverything(reason: "translation disabled by user")
@@ -195,7 +207,21 @@ final class LiveTranslationController: ObservableObject {
             DebugLog.log("overlay shape → \(settings.overlayShape.rawValue)")
         }
         overlay.displayMode = settings.displayMode
-        overlay.maxEntries = settings.maxEntries
+        // 直播字幕只留最近 2～3 句，字比較大、好讀
+        overlay.maxEntries = isLiveMode ? min(settings.maxEntries, 3) : settings.maxEntries
+        overlay.isLive = isLiveMode
+        AppGroup.defaults.set(settings.sourceMode.rawValue, forKey: SharedKey.captureMode)
+        let source = (settings.sourceMode, settings.liveEngine)
+        if let applied = appliedSource, applied != source {
+            DebugLog.log("source → \(source.0.rawValue)/\(source.1.rawValue)")
+            overlay.entries.removeAll()
+            if translationEnabled {
+                stopLive()
+                pipeline.setEnabled(!isLiveMode)
+                if isLiveMode { startLive() }
+            }
+        }
+        appliedSource = source
         overlay.shape = settings.overlayShape
         overlay.heightScale = settings.overlayHeight
         overlay.fontScale = settings.fontScale
@@ -238,6 +264,9 @@ final class LiveTranslationController: ObservableObject {
         DarwinCenter.shared.observe(.frameReady) { [pipeline] in
             pipeline.frameReady()
         }
+        DarwinCenter.shared.observe(.audioReady) { [liveReceiver] in
+            liveReceiver.chunkReady()
+        }
         DarwinCenter.shared.observe(.broadcastStarted) { [weak self] in
             Task { @MainActor in self?.broadcastStarted() }
         }
@@ -249,7 +278,11 @@ final class LiveTranslationController: ObservableObject {
     private func broadcastStarted() {
         DebugLog.log("app: broadcast started")
         pipeline.reset()
-        if translationEnabled { overlay.status = .waiting }
+        liveReceiver.reset()
+        if translationEnabled {
+            overlay.status = .waiting
+            if isLiveMode { startLive() }
+        }
         render()
     }
 
@@ -262,7 +295,8 @@ final class LiveTranslationController: ObservableObject {
     private func stopEverything(reason: String) {
         generation += 1
         capturedAt.removeAll()
-        pipeline.setEnabled(translationEnabled)
+        pipeline.setEnabled(translationEnabled && !isLiveMode)
+        stopLive()
         batcher.cancel()
         translateTask?.cancel()
         retryTask?.cancel()
@@ -335,7 +369,7 @@ final class LiveTranslationController: ObservableObject {
         metrics.translationRequests += 1
 
         let request = TranslationRequest(segments: batch, context: context.context(), sourceLanguage: "ko",
-                                         targetLanguage: "zh-Hant", mode: .screen,
+                                         targetLanguage: "zh-Hant", mode: batch.first?.mode ?? .screen,
                                          artistProfileID: glossary.artistId)
         DebugLog.log("translate request #\(metrics.translationRequests) segments=\(batch.count) context=\(request.context.count) strategy=\(router.strategy.rawValue)")
 
@@ -432,6 +466,91 @@ final class LiveTranslationController: ObservableObject {
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             guard !Task.isCancelled, let self, !self.retryPending.isEmpty, !self.inFlight else { return }
             self.translate([])
+        }
+    }
+
+    // MARK: - 直播語音
+
+    var speechStatusText: String { AppleSpeechLiveEngine.statusText }
+
+    private func startLive() {
+        guard liveEngine.value == nil else { return }
+        let engine: LiveSpeechEngine
+        switch settings.liveEngine {
+        case .apple:
+            guard AppleSpeechLiveEngine.isAuthorized else {
+                AppleSpeechLiveEngine.requestAuthorization { ok in
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        DebugLog.log("speech authorization \(ok ? "granted" : "denied")")
+                        self.objectWillChange.send()
+                        if ok {
+                            if self.translationEnabled, self.isLiveMode { self.startLive() }
+                        } else {
+                            self.overlay.status = .error("請到 iPhone 設定允許「語音辨識」")
+                            self.render()
+                        }
+                    }
+                }
+                return
+            }
+            engine = AppleSpeechLiveEngine()
+        case .gemini:
+            guard ai.isConfigured else {
+                overlay.status = .error("Gemini 聽寫需要先填好 AI 金鑰")
+                DebugLog.log("live gemini: AI not configured")
+                render()
+                return
+            }
+            let provider = self.ai!
+            let quota = self.quota
+            engine = GeminiAudioLiveEngine { wav, context in
+                try await MainActor.run { try quota.consume(.openAICompatible) }
+                return try await provider.transcribeAndTranslate(wav: wav, context: context)
+            }
+        }
+        engine.onResult = { [weak self] result in
+            Task { @MainActor in self?.handleLive(result) }
+        }
+        liveEngine.value = engine
+        engine.start()
+        liveReceiver.setEnabled(true)
+    }
+
+    private func stopLive() {
+        liveReceiver.setEnabled(false)
+        liveEngine.value?.stop()
+        liveEngine.value = nil
+    }
+
+    private func handleLive(_ result: LiveResult) {
+        guard translationEnabled, isLiveMode, liveEngine.value != nil else { return }
+        switch result {
+        case .korean(let text):
+            metrics.liveUtterances += 1
+            DebugLog.log("live heard: \(text.prefix(80))")
+            let segment = SourceSegment(text: text, speaker: .artist, observedAt: Date(), mode: .live)
+            capturedAt[segment.id] = Date().timeIntervalSince1970
+            translate([segment])
+        case .translated(let korean, let chinese):
+            metrics.liveUtterances += 1
+            metrics.aiDirect += 1
+            DebugLog.log("live subtitle: \(korean.prefix(60)) → \(chinese.prefix(60))")
+            context.record([SourceSegment(text: korean, speaker: .artist, observedAt: Date(), mode: .live)])
+            overlay.append([OverlayEntry(id: UUID(), source: korean, translated: chinese, time: Date())])
+            overlay.status = .waiting
+            render()
+        case .silent:
+            metrics.liveSilent += 1
+        case .failed(let error):
+            metrics.translationFailures += 1
+            DebugLog.log("live failed: \(error.localizedDescription)")
+            if case .quotaExceeded = error {
+                overlay.status = .quotaExceeded
+            } else {
+                overlay.status = .error(error.errorDescription ?? "")
+            }
+            render()
         }
     }
 

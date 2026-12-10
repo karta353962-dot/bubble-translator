@@ -11,11 +11,36 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var statsTimer: DispatchSourceTimer?
     private var lastStopCheck: TimeInterval = 0
     private var stopping = false
+    private let modeLock = NSLock()
+    private var mode: CaptureMode = .bubble
+    private var lastModeCheck: TimeInterval = 0
+
+    /// 主 App 切換「翻譯來源」時寫入 App Group，這裡每秒讀一次（影像與音訊執行緒都會呼叫）。
+    private func refreshModeIfDue() {
+        let now = ProcessInfo.processInfo.systemUptime
+        modeLock.lock()
+        let due = now - lastModeCheck >= 1
+        if due { lastModeCheck = now }
+        modeLock.unlock()
+        guard due else { return }
+        let current = CaptureMode.current
+        if (current == .live) != isLiveMode { applyMode(current) }
+    }
+
+    private var isLiveMode: Bool { modeLock.lock(); defer { modeLock.unlock() }; return mode == .live }
+
+    private func applyMode(_ newMode: CaptureMode) {
+        modeLock.lock(); mode = newMode; modeLock.unlock()
+        audioTap.liveEnabled = newMode == .live
+        DebugLog.log("capture mode → \(newMode.rawValue)")
+    }
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         DebugLog.process = "ext"
         DebugLog.log("broadcastStarted appGroup=\(AppGroup.identifier) available=\(AppGroup.isAvailable) [\(AppGroup.diagnostics.replacingOccurrences(of: "\n", with: " | "))] mem=\(String(format: "%.1f", MemoryUsage.footprintMB()))MB")
         AppGroup.defaults.set(false, forKey: SharedKey.stopRequested)
+        audioTap.liveWriter.reset()
+        applyMode(CaptureMode.current)
         stats.update { $0.state = .running }
         startStatsTimer()
         DarwinCenter.shared.post(.broadcastStarted)
@@ -45,8 +70,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
         case .video:
             stats.update { $0.framesSeen += 1 }
             if shouldStop() { return }
+            refreshModeIfDue()
+            // 直播模式不需要畫面文字，省下 CPU 與記憶體
+            if isLiveMode { return }
             frameProcessor.handle(sampleBuffer)
         case .audioApp:
+            refreshModeIfDue()
             audioTap.handle(sampleBuffer, source: .app)
         case .audioMic:
             audioTap.handle(sampleBuffer, source: .mic)

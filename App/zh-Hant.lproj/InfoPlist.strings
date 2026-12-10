@@ -1,1 +1,3 @@
 "CFBundleDisplayName" = "追星翻譯";
+
+"NSSpeechRecognitionUsageDescription" = "用來把你播放的韓文影片語音轉成文字，再翻成中文字幕。";

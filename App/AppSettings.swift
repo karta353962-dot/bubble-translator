@@ -75,8 +75,16 @@ enum ImageTextPolicy: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+extension CaptureMode: Identifiable {
+    var id: String { rawValue }
+    var label: String { self == .bubble ? "泡泡聊天室" : "直播語音" }
+}
+
 /// 只有主 App 使用的設定（擷取參數放在 Shared/CaptureConfig）。
 struct AppSettings: Codable, Equatable {
+    /// 翻譯來源：泡泡聊天室或直播語音（二擇一）
+    var sourceMode: CaptureMode = .bubble
+    var liveEngine: LiveEngineKind = .apple
     var overlayShape: OverlayShape = .wide
     /// 懸浮框高度（相對於所選形狀，0.4–1）
     var overlayHeight: Double = 1
@@ -112,6 +120,8 @@ struct AppSettings: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppSettings()
+        sourceMode = try c.decodeIfPresent(CaptureMode.self, forKey: .sourceMode) ?? d.sourceMode
+        liveEngine = try c.decodeIfPresent(LiveEngineKind.self, forKey: .liveEngine) ?? d.liveEngine
         overlayShape = try c.decodeIfPresent(OverlayShape.self, forKey: .overlayShape) ?? d.overlayShape
         overlayHeight = try c.decodeIfPresent(Double.self, forKey: .overlayHeight) ?? d.overlayHeight
         fontScale = try c.decodeIfPresent(FontScale.self, forKey: .fontScale) ?? d.fontScale

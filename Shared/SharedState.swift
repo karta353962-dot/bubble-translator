@@ -7,6 +7,17 @@ enum SharedKey {
     static let captureConfig = "captureConfig"
     static let extensionStats = "extensionStats"
     static let frameSeq = "frameSeq"
+    /// 翻譯來源（CaptureMode.rawValue），擴充程式每秒讀一次
+    static let captureMode = "captureMode"
+}
+
+/// 翻譯來源：泡泡聊天室（畫面文字）或直播語音（App 音訊），二擇一。
+enum CaptureMode: String, Codable, CaseIterable {
+    case bubble, live
+
+    static var current: CaptureMode {
+        CaptureMode(rawValue: AppGroup.defaults.string(forKey: SharedKey.captureMode) ?? "") ?? .bubble
+    }
 }
 
 enum ExtensionState: String, Codable {
