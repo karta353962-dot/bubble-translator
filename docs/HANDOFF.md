@@ -85,10 +85,12 @@ iOS「追星 AI 即時翻譯助手」：手動啟動一次螢幕廣播後，Bubb
   5. **Apple ID 與密碼一律由使用者自己輸入**。
 - Windows 偶爾跳出「程式相容性助理：Bonjour `mdnsNSP.dll` 被本機安全性授權保護擋下」：無害，USB 安裝不受影響，按取消即可。**不要建議關閉 LSA 保護。**
 - **免費 Apple ID**：側載的 App **每 7 天到期**，用 AltServer 重新安裝同一個 App 即可延長，資料與設定都會保留。同時最多 3 個側載 App，本 App（含廣播擴充）佔 2 個。
-- **在外面續簽的選項**（使用者詢問過，尚未設定）：
-  - **SideStore**：第一次用電腦上的 iloader 安裝並放好配對檔，之後搭配 App Store 免費的 LocalDevVPN 在手機上直接續簽。
-  - **Apple 開發者帳號**：年費 99 美元，簽一次可用一年。
-  - 改用 SideStore 後 App 的設定可能要重新輸入一次（含 Gemini Key）。
+- **在外面續簽（2026-12-10 實測 SideStore：失敗，暫停）**：
+  - 查證結果：SideStore 原始碼（`FetchProvisioningProfilesOperation.swift`）會把 IPA 的 App Group 註冊成 `<group>.<TeamID>` 並指派給主 App 與擴充，**App Group 理論上可用**，不必改程式。
+  - 已用 iloader v2.4.3（官方 MSI）以**另建的 SideStore 專用 Apple ID**（非使用者主帳號）裝好 SideStore，配對檔自動放好。
+  - **卡關**：LocalDevVPN 已從 App Store 下架（台灣、美國區 404）。改用官方備用的 WireGuard＋`SideStore.conf`，並開啟 SideStore「User Customizations → EMProxy (WireGuard) Server」。重開機後 Health Check 四項皆綠（Ping 可達、配對檔有效、remotepairing 埠 49152），但刷新一直報 `DeviceEndpointNotInitialized`。試過手動 Device IP `10.7.0.1`、清空、改 libimobiledevice 後端都不行。SideStore GitHub #1486 回報 0.7.0 起 EMProxy/WireGuard 模式壞掉。
+  - 結論：免費的手機端續簽目前走不通（iOS 27.2.1＋SideStore 0.7.0＋無 LocalDevVPN）。可行選項：繼續每 7 天用 AltServer 重簽；或付費 Apple 開發者帳號（99 美元／年，簽一次一年）；或等 LocalDevVPN 回歸／SideStore 修好再試。
+  - 手機上目前有 SideStore（佔 1 個側載名額）＋AltServer 裝的追星翻譯（2 個）＝3 個上限；若繼續用 AltServer 可刪掉 SideStore。IPA 另存一份在 iCloud 雲碟「追星翻譯」資料夾。
 - Git：`C:\Program Files\Git\cmd\git.exe`，commit 使用 GitHub noreply email：`karta353962-dot@users.noreply.github.com`。
 - 使用者要求所有回覆用**繁體中文**。
 
