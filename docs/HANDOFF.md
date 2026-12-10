@@ -1,6 +1,6 @@
 # 交接文件：目前進度與下一步
 
-> 最後更新：2026-12-09（公司電腦）
+> 最後更新：2026-12-10（家用電腦）
 > 給「在其他電腦開新的 Claude 工作階段」或「之後的自己」看的進度摘要。
 > 新工作階段請依序閱讀：本文件 → [SPEC.md](SPEC.md) → [VALIDATION.md](VALIDATION.md) → [../README.md](../README.md)。
 
@@ -8,39 +8,31 @@
 
 ## 1. 專案一句話
 
-iOS「追星 AI 即時翻譯助手」第一階段技術驗證版：手動啟動一次螢幕廣播後，Bubble 聊天室出現藝人的新韓文訊息時，自動辨識、去重、翻譯（目前是 Mock），並顯示在 PiP 懸浮視窗。開發環境只有 Windows＋iPhone，原則是零付費優先。
+iOS「追星 AI 即時翻譯助手」：手動啟動一次螢幕廣播後，Bubble 聊天室出現藝人的新韓文訊息時，自動辨識、去重、用 AI 翻成繁體中文（Apple 機翻備援），並顯示在 PiP 懸浮視窗。開發環境只有 Windows＋iPhone，原則是零付費優先。
 
 ## 2. 目前狀態
 
 | 項目 | 狀態 |
 |---|---|
-| 規格 | ✅ [SPEC.md](SPEC.md)（v2，含架構擴充、全自動新訊息翻譯、貼圖處理、懸浮框尺寸、第二階段翻譯策略） |
-| 第一階段程式骨架 | ✅ 已完成（見第 4 節） |
-| 網頁版流程示意預覽 | ✅ [preview.html](preview.html)（用瀏覽器直接開啟；只是模擬，不代表實機結果） |
-| GitHub repo | ✅ 公開：https://github.com/karta353962-dot/bubble-translator |
-| 雲端編譯（V1） | ✅ **通過**：Actions run #1 第一次就成功，日誌確認 `ARCHIVE SUCCEEDED`、`BroadcastExtension.appex` 已打包、App Group entitlement 已寫入 |
-| IPA | ✅ 在 Actions run #1 的 Artifacts（`BubbleTranslator-ipa`，保留到 2026-12-23）；公司電腦另有一份在 `build/`（不進版控） |
-| 免費 Apple ID 側載（V2） | ✅ 主 App 可啟動、App Group 可用（**必須用 AltServer**；Sideloadly 不會註冊 App Group）。擴充程式待廣播測試 |
-| 實機驗證 V2–V23 | ⏳ 全部尚未進行 |
-| 第二階段（正式 AI 翻譯、直播字幕） | ⛔ 依規格，V1–V6 全部通過前不開始 |
+| 規格 | ✅ [SPEC.md](SPEC.md)（v2，含第二階段翻譯策略、先機翻後換 AI） |
+| GitHub repo | ✅ 公開：https://github.com/karta353962-dot/bubble-translator（公開 repo 的 Actions 免費、不計分鐘數） |
+| 雲端編譯 | ✅ 可用，但 GitHub 的 macOS 編譯機常排不到（見第 7 節） |
+| 免費 Apple ID 側載 | ✅ **只能用 AltServer**（Sideloadly 不會註冊 App Group） |
+| 第一階段（擷取 → OCR → 去重 → PiP） | ✅ 在**模擬聊天室**上穩定；V2–V6 已通過（V5、V6 只在模擬聊天室上測過） |
+| 第二階段（AI 翻譯＋Apple 機翻備援） | ✅ 已實作並在模擬聊天室實測 4 輪，最後兩輪 47/48、24/24 則翻出，**最終譯文 100% 是 AI**（見 VALIDATION 第二階段） |
+| **真實 Bubble 上的完整測試** | ⏳ **尚未進行，是下一步最重要的工作** |
+| 直播字幕、回覆翻譯 | ⛔ 未開始（只預留介面） |
 
-**重要：** 目前沒有任何功能在實機上驗證過。模擬器、Mock 與網頁預覽的結果都不能記為實機成功。
+目前安裝在使用者 iPhone 上的是 **v14**（Actions run #31，commit `cd9a260`，2026-12-10 安裝，約 12-17 到期）。
 
 ## 3. 下一步（依序）
 
-1. **安裝工具**：iTunes 與 iCloud 都要用 **Apple 官網 Windows 版**（不是 Microsoft Store 版），再裝 **AltServer**（winget `RileyTestut.AltServer`）。
-   - ⚠ **不要用 Sideloadly**：它用免費帳號簽署時不會註冊 App Group，主 App 與廣播擴充無法交換影格（2026-12-09 實測）。
-2. **取得 IPA**：登入 GitHub → repo 的 Actions → 最新一次成功的 run → Artifacts → `BubbleTranslator-ipa` → 解壓縮。
-   - Artifact 過期後：到 Actions →「Build unsigned IPA」→ Run workflow 重新編譯。
-   - 編譯機用 `macos-15-intel`：`macos-latest`（arm64）在 2026-12-09 連續因容量不足排不到。
-3. **側載**：系統匣 AltServer 圖示 **Shift＋點擊** → Sideload .ipa… → 選 iPhone → 選 IPA → Apple ID。iPhone 在「VPN 與裝置管理」信任開發者。
-   - App ID 名稱來自 `CFBundleDisplayName`，必須是英數字（中文名放在 `zh-Hant.lproj/InfoPlist.strings`）。
-   - 實際 Bundle／App Group 會加上 Team ID：`com.kfansg86.bubbletranslator.88E26JPNK3`、`group.com.kfansg86.bubbletranslator.88E26JPNK3`（`AppGroup.swift` 會自動從描述檔找出）。
-4. **依 [README](../README.md)「實機測試步驟」測試**，結果填入 [VALIDATION.md](VALIDATION.md)，優先順序：
-   - V2 能否安裝、啟動
-   - V4 擷取的 Bubble 畫面是否可見（測試頁「匯出最新擷取影格」）。**這是最大風險：若 Bubble 遮蔽擷取內容，螢幕翻譯模式在 Bubble 上不可行**
-   - V3、V5、V6（核心：不碰手機也能自動更新 PiP）
-5. 把測試頁「匯出日誌」的檔案交給 Claude 分析，再依結果調整參數或修正程式。
+1. **真實 Bubble 測試**（藝人上線時）：開翻譯實際使用，匯出 debug.log、狀態頁截圖交給 Claude 分析。重點：
+   - 下方排除值（擷取參數「下方排除」，預設 0.14）是否剛好只蓋住 Bubble 的輸入列，不蓋住最新訊息。
+   - 真實的 ARTIST 標籤、暱稱、時間、貼圖、照片是否被正確排除或處理（V9、V16–V19）。
+   - 日誌每格的 `bottomEdge=保留/丟棄` 與 `underPiP`：若又出現「最新一則要等下一則推上去才翻」，用這兩個數字判斷原因。
+2. 依 Bubble 實測結果填寫 [VALIDATION.md](VALIDATION.md) 剩下的項目（V7–V23）。
+3. 視需要：改用 SideStore 讓使用者在外面也能自己續簽（見第 7 節）。
 
 ## 4. 程式架構速覽
 
@@ -48,46 +40,62 @@ iOS「追星 AI 即時翻譯助手」第一階段技術驗證版：手動啟動�
 |---|---|
 | `project.yml` | XcodeGen 專案定義（唯一需要手動維護的專案設定） |
 | `.github/workflows/build.yml` | 雲端編譯 → 未簽署 IPA（先以 ad-hoc 簽章嵌入 App Group entitlement） |
-| `Shared/` | 主 App 與廣播擴充共用：App Group 解析（優先讀 embedded.mobileprovision）、Darwin 通知、影格交換（FrameStore、AnimatedGrid）、日誌、設定 |
-| `BroadcastExtension/` | ReplayKit 廣播擴充：節流 → ROI → 格點差異比對 → 動畫區排除 → 穩定判定／最長等待保底 → 輸出影格；音訊只做統計 |
-| `Recognition/` | Vision OCR、PiP 洋紅邊框偵測、聊天解析（左右判定說話者、圖片文字）、序列對齊去重 |
-| `Core/` | 翻譯核心：Provider 介面、Mock、OpenAI 相容骨架、Apple Translation 空殼、Router、額度、提示詞、詞庫、Keychain |
-| `App/` | 主 App：PiP（自繪影格、形狀、字級、依顯示尺寸自動排版）、ScreenPipeline、MessageBatcher、LiveTranslationController、開發測試頁 |
+| `Shared/` | 主 App 與廣播擴充共用：App Group 解析（優先讀 embedded.mobileprovision）、Darwin 通知、影格交換（FrameStore，含 `change` 變化量）、日誌、設定 |
+| `BroadcastExtension/` | ReplayKit 廣播擴充：節流 → ROI → 格點差異比對 → 動畫區排除 → 穩定判定／最長等待保底／動畫區移開補輸出 → 輸出影格 |
+| `Recognition/` | Vision OCR、PiP 洋紅邊框偵測、聊天解析（標頭排除、下緣完整行判斷、圖片文字）、序列對齊去重（Smith–Waterman） |
+| `Core/` | 翻譯核心：Provider（OpenAI 相容、Apple Translation、Mock）、Router（AI 為主＋機翻備援＋先機翻後換 AI）、額度、提示詞、詞庫、Keychain |
+| `App/` | 主 App：PiP（自繪影格、形狀、字級、高度）、ScreenPipeline、MessageBatcher、LiveTranslationController、AppleTranslationBridge、開發測試頁 |
+| `tools/mock-chat/` | 模擬 Bubble 聊天室的網頁（在 iPhone Safari 開啟，會自動發訊息並可匯出發送紀錄） |
 
 ## 5. 已確定的設計決策（不要再改，除非使用者要求）
 
 - **App ID**：`com.kfansg86.bubbletranslator`（廣播擴充 `.Broadcast`；App Group `group.com.kfansg86.bubbletranslator`）。免費帳號每 7 天最多註冊 10 個 App ID，**不要更換**。
-- **第一階段只用 Mock 翻譯**；設定裡選了其他引擎也會被強制改回 Mock，不會發出任何 API 請求。
-- **第二階段翻譯策略**：AI 為主、Apple 機翻備援（SPEC 2.4.1）。備援絕不是付費 AI，機翻的譯文標「［機翻］」。
+- **翻譯策略（預設「AI 為主＋機翻備援」）**：
+  - AI 走 OpenAI 相容介面，使用者在設定頁自己貼 Gemini Key（存在 Keychain，**不進 repo，Claude 也不經手**）。使用者目前用 Gemini 3.5 系列的模型（預設 `gemini-3.5-flash-lite`），**使用者決定維持這個模型**。
+  - **先機翻後換 AI**：AI 超過 3 秒（可調 0–8 秒）還沒回來，先顯示 Apple 機翻（標「［機翻］」），AI 回來後原地替換成 AI 譯文。使用者明確要求「不要變成全部都是機翻」，所以 AI 請求一律繼續跑完。
+  - 備援只能是 Apple 機翻，**絕不是另一個付費 AI**。
+  - 「加快回應」會送 `reasoning_effort: none`；模型不接受（HTTP 400）時自動拿掉重送，該次執行不再送。
 - **不得以「手動點擊翻譯」取代全自動流程**；若 iOS 限制導致無法實現，必須如實標示。
 - **貼圖**：動畫區排除＋2 秒最長等待保底；動畫區裡的文字一律略過；圖片文字預設「合併成一則翻譯」。
-- **懸浮框**：大小由系統手勢控制（App 無法指定）；App 控制形狀（16:9／4:3／3:4）、字級（小／中／大），並依實際顯示寬度自動調整則數。
+- **懸浮框**：大小與位置由系統手勢控制（App 無法指定）；App 控制形狀（16:9／4:3／3:4）、字級、**高度（40–100%）**，並依實際顯示寬度自動調整則數。使用時 **PiP 要放在畫面上方**，放下方會蓋住最新一則。按 ✕ 關閉後不會再自動跳出，重新開啟翻譯才恢復。
 - **Mock 譯文刻意不含韓文**，避免 PiP 內容被 OCR 誤判為新訊息。
 
 ## 6. 尚待實機確認的假設（⚠️）
 
-| 假設 | 驗證項目 |
-|---|---|
-| 免費 Apple ID 可簽署含廣播擴充與 App Group 的 IPA | V2 |
-| Bubble 不會遮蔽螢幕擷取內容 | V4 |
-| PiP 開啟時，主 App 在背景能持續執行 OCR（否則開啟「靜音音訊保活」實驗開關，或把 OCR 移入擴充程式） | V5、V6 |
-| PiP 視窗會出現在擷取畫面中，且洋紅邊框可被偵測 | V11 |
-| 藝人訊息靠左、使用者訊息靠右（可在測試頁切換） | V9 |
-| 「字明顯比較小 = 圖片文字」的判斷 | V19 |
-| PiP `didTransitionToRenderSize` 回報的單位（pt 或像素） | V21 |
-| 使用中途切換形狀時，PiP 視窗是否會跟著變形 | V22 |
-| 擴充程式記憶體 < 40 MB（上限約 50 MB） | 測試頁「擴充記憶體」 |
+| 假設 | 驗證項目 | 目前狀況 |
+|---|---|---|
+| Bubble 不會遮蔽螢幕擷取內容 | V4 | ✅ 已確認 |
+| PiP 開啟時主 App 在背景能持續 OCR 與翻譯 | V5、V6 | ✅ 模擬聊天室 30 分鐘以上沒問題；Bubble 上待確認 |
+| 藝人訊息靠左、使用者訊息靠右 | V9 | 模擬聊天室正確；Bubble 待確認 |
+| 下方排除 0.14 只蓋住 Bubble 輸入列 | V6 | ⏳ 待 Bubble 確認 |
+| 「字明顯比較小 = 圖片文字」的判斷 | V19 | ⏳ |
+| Apple Translation 在主 App 背景時可用 | 第二階段 | ✅ 實測可用（先機翻後換 AI 有實際出現機翻） |
+| Gemini 免費額度在藝人密集傳訊息時夠用 | 第二階段 | ⏳ 模擬聊天室 15 分鐘約 20–33 次請求，沒有碰到限流；真實情況待觀察 |
+| 擴充程式記憶體 < 40 MB（上限約 50 MB） | 測試頁「擴充記憶體」 | ✅ 峰值 32–35 MB |
 
 ## 7. 環境與帳號注意事項
 
-- 公司電腦已安裝 Git（winget），並以 Git Credential Manager 登入 GitHub。
-- commit 使用 GitHub noreply email：`karta353962-dot@users.noreply.github.com`。
-- 免費 Apple ID：側載的 App **每 7 天到期**，需用 AltServer 重新安裝（Sideloadly 不會註冊 App Group，不能用）；同時最多 3 個側載 App，本 App（含廣播擴充）佔 2 個。建議固定在同一台電腦安裝。
-- 參考 App（Ido 愛的翻譯機、浮光翻譯、Akari、透鏡翻譯 Loupe、LiveCaption）在網路上查不到可確認的商店頁面；需要使用者提供 App Store 連結才能補充研究。
+- **編譯機常排不到**：GitHub 免費的 macOS 編譯機（arm64 `macos-15` 和 Intel `macos-15-intel` 都有）時常出現「The job was not acquired by Runner」，約 15 分鐘後被取消。處理方式：到該次 run 按 **Re-run jobs → Re-run all jobs**；連續失敗就在 `build.yml` 換另一種機器。目前用 `macos-15-intel`（2026-12-10 arm64 顯示容量不足）。
+- **查 CI 狀態**：未登入的 GitHub API 每小時只有 60 次，頻繁輪詢會被限流；改用瀏覽器開 Actions 頁面確認。
+- **安裝流程（AltServer）**：
+  1. 使用者在 run 頁面的 Artifacts 下載 `BubbleTranslator-ipa`。
+  2. 解壓縮到 `Downloads\BubbleTranslator-ipa-vN`（每版一個資料夾）。
+  3. 使用者接上 iPhone，**Shift＋左鍵**點系統匣的 AltServer 圖示 → Sideload .ipa… → 選 iPhone。
+  4. 在檔案名稱欄位填入 IPA 路徑。
+  5. **Apple ID 與密碼一律由使用者自己輸入**。
+- Windows 偶爾跳出「程式相容性助理：Bonjour `mdnsNSP.dll` 被本機安全性授權保護擋下」：無害，USB 安裝不受影響，按取消即可。**不要建議關閉 LSA 保護。**
+- **免費 Apple ID**：側載的 App **每 7 天到期**，用 AltServer 重新安裝同一個 App 即可延長，資料與設定都會保留。同時最多 3 個側載 App，本 App（含廣播擴充）佔 2 個。
+- **在外面續簽的選項**（使用者詢問過，尚未設定）：
+  - **SideStore**：第一次用電腦上的 iloader 安裝並放好配對檔，之後搭配 App Store 免費的 LocalDevVPN 在手機上直接續簽。
+  - **Apple 開發者帳號**：年費 99 美元，簽一次可用一年。
+  - 改用 SideStore 後 App 的設定可能要重新輸入一次（含 Gemini Key）。
+- Git：`C:\Program Files\Git\cmd\git.exe`，commit 使用 GitHub noreply email：`karta353962-dot@users.noreply.github.com`。
+- 使用者要求所有回覆用**繁體中文**。
 
 ## 8. 進度紀錄
 
 | 日期 | 內容 |
 |---|---|
-| 2026-12-09 | 完成規格 v2、第一階段骨架、貼圖處理、懸浮框形狀與字級、第二階段翻譯策略；建立 GitHub repo；雲端編譯 run #1 成功（V1 通過）；IPA 已下載到公司電腦 |
-| 2026-12-09（家用電腦） | 加 App 圖示（泡泡）；CI 改用 macos-15-intel；Sideloadly 安裝後 App Group 不可用 → 加診斷 → 改用 AltServer（顯示名稱改英數字＋zh-Hant 在地化）→ **App Group 可用**。下一步：V3／V4 廣播擷取測試 |
+| 2026-12-09 | 完成規格 v2、第一階段骨架、貼圖處理、懸浮框形狀與字級、第二階段翻譯策略；建立 GitHub repo；雲端編譯 run #1 成功（V1 通過） |
+| 2026-12-09（家用電腦） | 加 App 圖示；Sideloadly 安裝後 App Group 不可用 → 改用 AltServer → **App Group 可用**。V2–V4 通過。做模擬聊天室網頁，第一階段實測 6 輪，修正標頭誤判、對齊容錯、PiP 遮擋、動畫區等問題（詳見 VALIDATION V6） |
+| 2026-12-10 | **第二階段**：AI 翻譯（OpenAI 相容／Gemini）＋Apple 機翻備援；「加快回應」；先機翻後換 AI；譯文來源統計。模擬聊天室實測 4 輪（第 7–10 測），修正：連發訊息被靜態貼圖擠出畫面時漏翻、第一則延遲 77 秒、最新一則落在下緣而延遲。PiP 可調高度、按 ✕ 後不再自動跳出。CI 編譯機兩種都曾排不到，最後用 Intel。目前版本 v14（run #31） |
