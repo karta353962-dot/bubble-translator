@@ -495,6 +495,14 @@ final class LiveTranslationController: ObservableObject {
                 return
             }
             engine = AppleSpeechLiveEngine()
+        case .geminiLive:
+            guard hasAPIKey else {
+                overlay.status = .error("即時口譯需要先在「AI 翻譯」填好 Gemini 金鑰")
+                DebugLog.log("live translate: no API key")
+                render()
+                return
+            }
+            engine = GeminiLiveTranslateEngine { Keychain.read(account: OpenAICompatibleProvider.keyAccount) }
         case .gemini:
             guard ai.isConfigured else {
                 overlay.status = .error("Gemini 聽寫需要先填好 AI 金鑰")
@@ -538,6 +546,20 @@ final class LiveTranslationController: ObservableObject {
             DebugLog.log("live subtitle: \(korean.prefix(60)) → \(chinese.prefix(60))")
             context.record([SourceSegment(text: korean, speaker: .artist, observedAt: Date(), mode: .live)])
             overlay.append([OverlayEntry(id: UUID(), source: korean, translated: chinese, time: Date())])
+            overlay.status = .waiting
+            render()
+        case .subtitle(let id, let korean, let chinese, let isFinal):
+            overlay.upsert(OverlayEntry(id: id, source: korean, translated: chinese, time: Date()))
+            if isFinal {
+                metrics.liveUtterances += 1
+                metrics.aiDirect += 1
+                if !korean.isEmpty {
+                    context.record([SourceSegment(text: korean, speaker: .artist, observedAt: Date(), mode: .live)])
+                }
+            }
+            overlay.status = .waiting
+            render()
+        case .connected:
             overlay.status = .waiting
             render()
         case .silent:

@@ -1,14 +1,14 @@
 import Foundation
 
 /// 直播模式的音訊交換：擴充程式把 App 音訊轉成 16 kHz 單聲道 Int16 PCM，
-/// 每 0.5 秒寫成一個檔案（chunk-序號.pcm），主 App 依序讀取後刪除。
+/// 每 0.25 秒寫成一個檔案（chunk-序號.pcm），主 App 依序讀取後刪除。
 /// 擴充程式記憶體上限約 50 MB，所以語音辨識放在主 App 做。
 enum AudioChunkStore {
     static let sampleRate: Double = 16_000
-    /// 每個片段的樣本數（0.5 秒）
-    static let chunkSamples = 8_000
+    /// 每個片段的樣本數（0.25 秒；即時口譯需要低延遲）
+    static let chunkSamples = 4_000
     /// 主 App 沒在讀時最多保留幾個片段（約 20 秒）
-    private static let keep = 40
+    private static let keep = 80
 
     static var directory: URL? {
         AppGroup.containerURL?.appendingPathComponent("audio", isDirectory: true)

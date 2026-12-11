@@ -70,6 +70,15 @@ struct OverlayState: Equatable {
         if entries.count > 10 { entries.removeFirst(entries.count - 10) }
     }
 
+    /// 相同 id 就更新內容（即時口譯：同一行字幕持續長出來），否則新增。
+    mutating func upsert(_ entry: OverlayEntry) {
+        if let i = entries.firstIndex(where: { $0.id == entry.id }) {
+            entries[i] = OverlayEntry(id: entry.id, source: entry.source, translated: entry.translated, time: entries[i].time)
+        } else {
+            append([entry])
+        }
+    }
+
     /// 把同一則（相同 id）的譯文換掉，例如先顯示的機翻換成較晚到的 AI 譯文。回傳換了幾則。
     @discardableResult
     mutating func replace(id: UUID, translated: String) -> Bool {

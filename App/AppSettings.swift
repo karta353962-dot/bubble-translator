@@ -84,7 +84,7 @@ extension CaptureMode: Identifiable {
 struct AppSettings: Codable, Equatable {
     /// 翻譯來源：泡泡聊天室或直播語音（二擇一）
     var sourceMode: CaptureMode = .bubble
-    var liveEngine: LiveEngineKind = .apple
+    var liveEngine: LiveEngineKind = .geminiLive
     var overlayShape: OverlayShape = .wide
     /// 懸浮框高度（相對於所選形狀，0.4–1）
     var overlayHeight: Double = 1

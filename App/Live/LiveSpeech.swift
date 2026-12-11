@@ -6,6 +6,10 @@ enum LiveResult {
     case korean(String)
     /// 已含譯文（Gemini 聽寫＋翻譯一次完成）
     case translated(korean: String, chinese: String)
+    /// 即時口譯：同一行字幕（相同 id）持續更新，isFinal 表示這一行已完成
+    case subtitle(id: UUID, korean: String, chinese: String, isFinal: Bool)
+    /// 即時口譯：連線就緒
+    case connected
     /// 這段音訊沒有人說話（只有音樂或雜音）
     case silent
     case failed(TranslationError)
@@ -13,13 +17,21 @@ enum LiveResult {
 
 /// 直播字幕的辨識方式（設定頁切換）。
 enum LiveEngineKind: String, Codable, CaseIterable, Identifiable {
-    case apple, gemini
+    case geminiLive, apple, gemini
     var id: String { rawValue }
-    var label: String { self == .apple ? "iPhone 內建" : "Gemini 聽寫" }
+    var label: String {
+        switch self {
+        case .geminiLive: return "Gemini 即時口譯"
+        case .apple: return "iPhone 內建"
+        case .gemini: return "Gemini 聽寫"
+        }
+    }
     var footnote: String {
         switch self {
+        case .geminiLive:
+            return "聲音連續串流給 Google 的即時口譯模型，邊聽邊翻，翻譯中的句子會即時更新，預估慢 2～3 秒。免費，不占每日 AI 翻譯次數；會多用約每分鐘 3 MB 網路流量。使用「AI 翻譯」裡的 Gemini 金鑰。"
         case .apple:
-            return "手機本機把韓文語音轉成文字，再交給 AI 翻譯。免費、字幕約慢 2～4 秒；背景音樂大、多人同時說話時較容易聽錯。"
+            return "iPhone 語音辨識把韓文轉成文字（不支援本機韓文辨識的手機會連網辨識），再交給 AI 翻譯。字幕約慢 2～4 秒；常把一句話切成碎片，背景音樂大、多人同時說話時容易聽錯。"
         case .gemini:
             return "每 6～10 秒把聲音直接交給 Gemini 聽寫並翻譯。較能分辨背景音樂裡的人聲，但字幕約慢 8～12 秒，每分鐘約用掉 6～10 次 AI 額度。"
         }
