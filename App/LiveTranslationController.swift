@@ -502,7 +502,9 @@ final class LiveTranslationController: ObservableObject {
                 render()
                 return
             }
-            engine = GeminiLiveTranslateEngine { Keychain.read(account: OpenAICompatibleProvider.keyAccount) }
+            refineReset()
+            engine = GeminiLiveTranslateEngine(apiKey: { Keychain.read(account: OpenAICompatibleProvider.keyAccount) },
+                                               instruction: PromptBuilder(glossary: glossary).liveTranslateInstruction())
         case .gemini:
             guard ai.isConfigured else {
                 overlay.status = .error("Gemini 聽寫需要先填好 AI 金鑰")
@@ -548,17 +550,12 @@ final class LiveTranslationController: ObservableObject {
             overlay.append([OverlayEntry(id: UUID(), source: korean, translated: chinese, time: Date())])
             overlay.status = .waiting
             render()
-        case .subtitle(let id, let korean, let chinese, let isFinal):
-            overlay.upsert(OverlayEntry(id: id, source: korean, translated: chinese, time: Date()))
-            if isFinal {
-                metrics.liveUtterances += 1
-                metrics.aiDirect += 1
-                if !korean.isEmpty {
-                    context.record([SourceSegment(text: korean, speaker: .artist, observedAt: Date(), mode: .live)])
-                }
-            }
-            overlay.status = .waiting
+        case .subtitle(let id, let korean, let chinese, _):
+            overlay.upsert(OverlayEntry(id: id, source: korean, translated: chinese, time: Date(), isDraft: true))
+            if case .error = overlay.status {} else { overlay.status = .waiting }
             render()
+        case .sentence(let korean, let at):
+            refine(korean, closedAt: at)
         case .connected:
             overlay.status = .waiting
             render()
@@ -574,6 +571,83 @@ final class LiveTranslationController: ObservableObject {
             }
             render()
         }
+    }
+
+    // MARK: - 即時口譯精譯
+
+    private var refineIssued = 0
+    private var refineNext = 0
+    private var refineDone: [Int: (entry: OverlayEntry?, cutoff: Date)] = [:]
+    private var refineQuotaLogged = false
+
+    private func refineReset() {
+        refineIssued = 0
+        refineNext = 0
+        refineDone.removeAll()
+        refineQuotaLogged = false
+    }
+
+    /// 把即時口譯聽到的一整句韓文交給 AI（含詞彙表、上下文）重新翻譯，完成後依序取代初稿。
+    private func refine(_ korean: String, closedAt: Date) {
+        metrics.liveUtterances += 1
+        let seq = refineIssued
+        refineIssued += 1
+        // 初稿比韓文原文晚約 1 秒出來：這句結束後 1 秒內建立的初稿也算這句的
+        let cutoff = closedAt.addingTimeInterval(1.0)
+        let segment = SourceSegment(text: korean, speaker: .artist, observedAt: closedAt, mode: .live)
+        let request = TranslationRequest(segments: [segment], context: context.context(), sourceLanguage: "ko",
+                                         targetLanguage: "zh-Hant", mode: .live, artistProfileID: glossary.artistId)
+        context.record([segment])
+        do {
+            try quota.consume(.openAICompatible)
+        } catch {
+            if !refineQuotaLogged {
+                refineQuotaLogged = true
+                DebugLog.log("live refine skipped (AI quota): \(error.localizedDescription) → drafts only")
+            }
+            refineFinished(seq, entry: nil, cutoff: cutoff)
+            return
+        }
+        refineQuotaLogged = false
+        metrics.translationRequests += 1
+        let provider = self.ai!
+        let generation = self.generation
+        let started = Date()
+        Task { [weak self] in
+            var entry: OverlayEntry?
+            do {
+                let results = try await provider.translateLive(request)
+                let text = results.map(\.translated).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { entry = OverlayEntry(id: segment.id, source: korean, translated: text, time: closedAt) }
+                let ms = Date().timeIntervalSince(started) * 1000
+                DebugLog.log(String(format: "live refine #%d %.0fms: %@ → %@", seq, ms, String(korean.prefix(60)), String(text.prefix(60))))
+            } catch {
+                DebugLog.log("live refine #\(seq) failed: \(error.localizedDescription)")
+            }
+            let finalEntry = entry
+            await MainActor.run {
+                guard let self, self.generation == generation else { return }
+                if finalEntry == nil { self.metrics.translationFailures += 1 } else { self.metrics.aiDirect += 1 }
+                self.refineFinished(seq, entry: finalEntry, cutoff: cutoff)
+            }
+        }
+    }
+
+    /// 精譯可能不按順序回來：依序放上 PiP。失敗或額度用完的那句保留初稿。
+    private func refineFinished(_ seq: Int, entry: OverlayEntry?, cutoff: Date) {
+        refineDone[seq] = (entry, cutoff)
+        var changed = false
+        while let done = refineDone.removeValue(forKey: refineNext) {
+            refineNext += 1
+            if let e = done.entry {
+                let latency = Date().timeIntervalSince(e.time) * 1000
+                metrics.latenciesMs.append(latency)
+                if metrics.latenciesMs.count > 200 { metrics.latenciesMs.removeFirst() }
+                overlay.insertFinal(e, removingDraftsBefore: done.cutoff)
+                changed = true
+            }
+        }
+        if changed { render() }
     }
 
     // MARK: - 畫面

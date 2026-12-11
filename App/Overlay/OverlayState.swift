@@ -49,6 +49,8 @@ struct OverlayEntry: Identifiable, Equatable {
     let source: String
     let translated: String
     let time: Date
+    /// 即時口譯的初稿（之後會被 AI 精譯取代）
+    var isDraft = false
 }
 
 struct OverlayState: Equatable {
@@ -73,10 +75,19 @@ struct OverlayState: Equatable {
     /// 相同 id 就更新內容（即時口譯：同一行字幕持續長出來），否則新增。
     mutating func upsert(_ entry: OverlayEntry) {
         if let i = entries.firstIndex(where: { $0.id == entry.id }) {
-            entries[i] = OverlayEntry(id: entry.id, source: entry.source, translated: entry.translated, time: entries[i].time)
+            entries[i] = OverlayEntry(id: entry.id, source: entry.source, translated: entry.translated,
+                                      time: entries[i].time, isDraft: entry.isDraft)
         } else {
             append([entry])
         }
+    }
+
+    /// 加入一則精譯，並移除在 cutoff 之前建立的初稿；精譯放在剩下的初稿前面。
+    mutating func insertFinal(_ entry: OverlayEntry, removingDraftsBefore cutoff: Date) {
+        entries.removeAll { $0.isDraft && $0.time <= cutoff }
+        let index = entries.firstIndex(where: \.isDraft) ?? entries.count
+        entries.insert(entry, at: index)
+        if entries.count > 10 { entries.removeFirst(entries.count - 10) }
     }
 
     /// 把同一則（相同 id）的譯文換掉，例如先顯示的機翻換成較晚到的 AI 譯文。回傳換了幾則。

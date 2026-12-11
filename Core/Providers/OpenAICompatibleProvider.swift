@@ -46,6 +46,16 @@ final class OpenAICompatibleProvider: TranslationProvider {
         return PromptBuilder.parseNumberedOutput(content, segments: request.segments)
     }
 
+    /// 直播即時口譯的精譯：逾時較短（太晚到就沒意義，保留初稿）。
+    func translateLive(_ request: TranslationRequest) async throws -> [TranslatedSegment] {
+        let prompt = promptBuilder.build(request)
+        let content = try await complete(messages: [
+            ["role": "system", "content": prompt.system],
+            ["role": "user", "content": prompt.user],
+        ], timeout: 8)
+        return PromptBuilder.parseNumberedOutput(content, segments: request.segments)
+    }
+
     /// 直播字幕（Gemini 聽寫）：送出一段 WAV，請模型聽寫韓文並翻成中文。
     /// 沒有人說話（只有音樂、歌聲或雜音）時回傳 nil。
     func transcribeAndTranslate(wav: Data, context: [String]) async throws -> (korean: String, chinese: String)? {

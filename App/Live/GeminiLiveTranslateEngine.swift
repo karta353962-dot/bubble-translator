@@ -6,7 +6,9 @@ import Foundation
 /// 透過 outputAudioTranscription 傳回中文譯文的文字（一小段一小段累加）、
 /// inputAudioTranscription 傳回韓文原文。模型一定會同時傳回翻譯語音，這裡直接丟棄。
 ///
-/// 字幕：同一行持續更新（isFinal = false），遇到句末標點、太長或模型一輪結束就收成一行。
+/// 兩段式字幕：
+/// 1. 初稿：模型的中文同步口譯，同一行持續更新（isFinal = false），遇到句末標點、太長或模型一輪結束就收成一行。
+/// 2. 精譯：韓文原文湊成完整句子（.sentence）交給 Controller，用 AI 翻譯模型（含詞彙表與上下文）重新翻譯後取代初稿。
 /// 連線中斷、伺服器要求換線（goAway，單次連線上限 60 分鐘）時自動重連。
 final class GeminiLiveTranslateEngine: LiveSpeechEngine {
     static let model = "models/gemini-4-live-translate"
@@ -17,6 +19,8 @@ final class GeminiLiveTranslateEngine: LiveSpeechEngine {
 
     private let queue = DispatchQueue(label: "live.geminiLive", qos: .userInitiated)
     private let apiKey: () -> String?
+    private let instruction: String
+    private var useInstruction = true
     private let session = URLSession(configuration: .default)
     private var task: URLSessionWebSocketTask?
     private var running = false
@@ -28,8 +32,12 @@ final class GeminiLiveTranslateEngine: LiveSpeechEngine {
     // 目前這一行字幕
     private var lineID = UUID()
     private var chinese = ""
-    private var korean = ""
     private var lineStartedAt: TimeInterval = 0
+
+    // 韓文原文：湊成完整的句子交給 Controller 精譯
+    private var pendingKorean = ""
+    private var lastInputAt: TimeInterval = 0
+    private var sentencesSent = 0
 
     // 統計
     private var packetsSent = 0
@@ -37,8 +45,9 @@ final class GeminiLiveTranslateEngine: LiveSpeechEngine {
     private var audioBytesReceived = 0
     private var lastStatsLog: TimeInterval = 0
 
-    init(apiKey: @escaping () -> String?) {
+    init(apiKey: @escaping () -> String?, instruction: String) {
         self.apiKey = apiKey
+        self.instruction = instruction
     }
 
     func start() {
@@ -47,7 +56,9 @@ final class GeminiLiveTranslateEngine: LiveSpeechEngine {
             self.running = true
             self.reconnectDelay = 1
             self.resetLine()
+            self.pendingKorean = ""
             self.connect()
+            self.scheduleIdleCheck()
         }
     }
 
@@ -59,7 +70,7 @@ final class GeminiLiveTranslateEngine: LiveSpeechEngine {
             self.connection += 1
             self.task?.cancel(with: .normalClosure, reason: nil)
             self.task = nil
-            DebugLog.log("live translate stop (sent \(self.packetsSent) packets)")
+            DebugLog.log("live translate stop (sent \(self.packetsSent) packets, \(self.sentencesSent) sentences)")
         }
     }
 
@@ -99,7 +110,7 @@ final class GeminiLiveTranslateEngine: LiveSpeechEngine {
         connectedAt = now()
         DebugLog.log("live translate connecting #\(conn) model=\(Self.model)")   // 不記錄金鑰
 
-        let setup: [String: Any] = [
+        var setup: [String: Any] = [
             "setup": [
                 "model": Self.model,
                 "inputAudioTranscription": [String: Any](),
@@ -110,6 +121,10 @@ final class GeminiLiveTranslateEngine: LiveSpeechEngine {
                 ] as [String: Any],
             ] as [String: Any],
         ]
+        if useInstruction, var inner = setup["setup"] as? [String: Any] {
+            inner["systemInstruction"] = ["parts": [["text": instruction]]]
+            setup["setup"] = inner
+        }
         send(setup, task: task, conn: conn)
         receive(task, conn: conn)
     }
@@ -166,6 +181,12 @@ final class GeminiLiveTranslateEngine: LiveSpeechEngine {
         DebugLog.log(String(format: "live translate disconnected after %.0fs (ready=%@): %@", lived,
                             wasReady ? "yes" : "no", String(why.prefix(300))))
         if wasReady && lived > 30 { reconnectDelay = 1 }
+        if !wasReady && useInstruction {
+            useInstruction = false
+            reconnectDelay = 0.5
+            DebugLog.log("live translate: retry without systemInstruction")
+        }
+        flushKorean()
         onResult?(.failed(.network("即時口譯連線中斷，\(Int(reconnectDelay)) 秒後重新連線")))
         let delay = reconnectDelay
         reconnectDelay = min(reconnectDelay * 2, 15)
@@ -200,7 +221,9 @@ final class GeminiLiveTranslateEngine: LiveSpeechEngine {
             }
         }
         if let input = field(content, "inputTranscription") as? [String: Any], let text = input["text"] as? String {
-            korean += text
+            pendingKorean += text
+            lastInputAt = now()
+            splitKoreanSentences()
         }
         if let output = field(content, "outputTranscription") as? [String: Any], let text = output["text"] as? String {
             if chinese.isEmpty { lineStartedAt = now() }
@@ -210,6 +233,7 @@ final class GeminiLiveTranslateEngine: LiveSpeechEngine {
         }
         if (field(content, "turnComplete") as? Bool) == true || (field(content, "generationComplete") as? Bool) == true {
             finishLine()
+            if (field(content, "turnComplete") as? Bool) == true { flushKorean() }
         }
     }
 
@@ -260,16 +284,14 @@ final class GeminiLiveTranslateEngine: LiveSpeechEngine {
     private func emit(isFinal: Bool) {
         let zh = chinese.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !zh.isEmpty else { return }
-        onResult?(.subtitle(id: lineID, korean: korean.trimmingCharacters(in: .whitespacesAndNewlines),
-                            chinese: zh, isFinal: isFinal))
+        onResult?(.subtitle(id: lineID, korean: "", chinese: zh, isFinal: isFinal))
     }
 
     private func finishLine() {
         let zh = chinese.trimmingCharacters(in: .whitespacesAndNewlines)
         if !zh.isEmpty {
             emit(isFinal: true)
-            DebugLog.log(String(format: "live translate line %.1fs: %@ → %@", now() - lineStartedAt,
-                                String(korean.trimmingCharacters(in: .whitespaces).prefix(60)), String(zh.prefix(60))))
+            DebugLog.log(String(format: "live draft %.1fs: %@", now() - lineStartedAt, String(zh.prefix(60))))
         }
         resetLine()
     }
@@ -277,7 +299,60 @@ final class GeminiLiveTranslateEngine: LiveSpeechEngine {
     private func resetLine() {
         lineID = UUID()
         chinese = ""
-        korean = ""
+    }
+
+    // MARK: - 韓文斷句（精譯用）
+
+    private static let koreanEnds: Set<Character> = [".", "?", "!", "。", "？", "！", "…"]
+    /// 一句至少幾個字（不含空白）才在句號處切；太短的併到下一句，減少 AI 次數
+    private static let minSentenceLetters = 16
+
+    private func letterCount(_ chars: ArraySlice<Character>) -> Int { chars.filter { !$0.isWhitespace }.count }
+
+    private func splitKoreanSentences() {
+        while true {
+            let chars = Array(pendingKorean)
+            var cut: Int?
+            var i = 0
+            while i < chars.count {
+                if Self.koreanEnds.contains(chars[i]) {
+                    var end = i + 1
+                    while end < chars.count, Self.koreanEnds.contains(chars[end]) { end += 1 }
+                    if letterCount(chars[..<end]) >= Self.minSentenceLetters { cut = end; break }
+                    i = end
+                } else {
+                    i += 1
+                }
+            }
+            if cut == nil, letterCount(chars[...]) > 70 {
+                cut = chars[30...].lastIndex(where: { $0 == " " }).map { $0 + 1 } ?? chars.count
+            }
+            guard let c = cut else { return }
+            emitKorean(String(chars[..<c]))
+            pendingKorean = String(chars[c...])
+        }
+    }
+
+    private func flushKorean() {
+        let text = pendingKorean
+        pendingKorean = ""
+        emitKorean(text)
+    }
+
+    private func emitKorean(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.filter({ !$0.isWhitespace && !$0.isPunctuation }).count >= 2 else { return }
+        sentencesSent += 1
+        onResult?(.sentence(korean: t, at: Date()))
+    }
+
+    /// 停頓超過 1.2 秒：把累積的韓文當成一句送出
+    private func scheduleIdleCheck() {
+        queue.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self, self.running else { return }
+            if !self.pendingKorean.isEmpty, self.now() - self.lastInputAt >= 1.2 { self.flushKorean() }
+            self.scheduleIdleCheck()
+        }
     }
 
     private func logStatsIfDue() {

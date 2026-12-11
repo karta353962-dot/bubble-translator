@@ -49,6 +49,16 @@ struct PromptBuilder {
         return Prompt(system: system, user: user)
     }
 
+    /// 即時口譯模型的系統說明（讓初稿較貼近偶像直播的口語）。
+    func liveTranslateInstruction() -> String {
+        var text = "這是韓國偶像（K-pop）的直播、Vlog 或綜藝影片，多人聊天、語氣輕鬆。請翻成台灣常用的繁體中文口語，保留撒嬌、玩笑語氣；粉絲用語（例如 MBTI 的 J／T 人、粉絲服務、姐姐）照台灣粉絲習慣說法。"
+        let glossaryLines = glossary.promptLines()
+        if !glossaryLines.isEmpty {
+            text += "\n專有名詞與指定譯法：\n" + glossaryLines.joined(separator: "\n")
+        }
+        return text
+    }
+
     /// 直播字幕（Gemini 聽寫）：音訊直接交給模型聽寫＋翻譯。
     func liveAudioSystemPrompt() -> String {
         var system = """

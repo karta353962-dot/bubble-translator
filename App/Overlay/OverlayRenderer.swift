@@ -9,7 +9,7 @@ import CoreVideo
 ///   依實際顯示寬度換算成影格像素。視窗縮小 → 影格內字變大、可放的則數自動減少；
 ///   視窗放大 → 字恢復、顯示更多則（上限為 maxEntries）。
 ///
-/// 四周的洋紅色邊框是給 OverlayMarkerDetector 辨認 PiP 自身用的，請勿移除。
+/// 泡泡模式時四邊中央的洋紅色短標記是給 OverlayMarkerDetector 辨認 PiP 自身用的，請勿移除。
 final class OverlayRenderer {
     static let markerColor = UIColor(red: 1, green: 0, blue: 1, alpha: 1)
 
@@ -86,11 +86,16 @@ final class OverlayRenderer {
         UIRectFill(rect)
 
         let b = m.border
-        Self.markerColor.setFill()
-        UIRectFill(CGRect(x: 0, y: 0, width: rect.width, height: b))
-        UIRectFill(CGRect(x: 0, y: rect.height - b, width: rect.width, height: b))
-        UIRectFill(CGRect(x: 0, y: 0, width: b, height: rect.height))
-        UIRectFill(CGRect(x: rect.width - b, y: 0, width: b, height: rect.height))
+        if !state.isLive {
+            // 只在四邊中央畫短短的洋紅標記：偵測器取所有洋紅像素的外框，四段就能定出 PiP 範圍。
+            // （直播模式不做畫面辨識，不需要標記）
+            Self.markerColor.setFill()
+            let len = min(rect.width, rect.height) * 0.18
+            UIRectFill(CGRect(x: rect.midX - len / 2, y: 0, width: len, height: b))
+            UIRectFill(CGRect(x: rect.midX - len / 2, y: rect.height - b, width: len, height: b))
+            UIRectFill(CGRect(x: 0, y: rect.midY - len / 2, width: b, height: len))
+            UIRectFill(CGRect(x: rect.width - b, y: rect.midY - len / 2, width: b, height: len))
+        }
 
         let inner = rect.insetBy(dx: b + m.padX, dy: b + m.padY)
 
@@ -136,7 +141,7 @@ final class OverlayRenderer {
     }
 
     private func attributedText(_ entry: OverlayEntry, mode: DisplayMode, isNewest: Bool, metrics m: Metrics) -> NSAttributedString {
-        let alpha: CGFloat = isNewest ? 1 : 0.7
+        let alpha: CGFloat = (isNewest ? 1 : 0.7) * (entry.isDraft ? 0.75 : 1)
         let result = NSMutableAttributedString()
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping
