@@ -324,13 +324,37 @@ final class GeminiLiveTranslateEngine: LiveSpeechEngine {
                     i += 1
                 }
             }
-            if cut == nil, letterCount(chars[...]) > 70 {
-                cut = chars[30...].lastIndex(where: { $0 == " " }).map { $0 + 1 } ?? chars.count
+            // 長句：不等整句講完，在逗號或子句連接處（…는데、…고、…서、…니까）先切一段，避免字幕晚一整句
+            if cut == nil, letterCount(chars[...]) >= 30 {
+                cut = clauseCut(chars)
+                if cut == nil, letterCount(chars[...]) > 45 {
+                    cut = chars[20...].lastIndex(where: { $0 == " " }).map { $0 + 1 } ?? chars.count
+                }
             }
             guard let c = cut else { return }
             emitKorean(String(chars[..<c]))
             pendingKorean = String(chars[c...])
         }
+    }
+
+    private static let clauseEndings = ["는데", "은데", "인데", "는데요", "지만", "니까", "으니까", "어서", "아서", "해서", "고", "면", "거든", "거든요", "잖아", "잖아요"]
+
+    /// 找最後一個「逗號」或「子句連接詞尾＋空白」的位置，前面至少 12 個字
+    private func clauseCut(_ chars: [Character]) -> Int? {
+        var i = chars.count - 1
+        while i > 0 {
+            let c = chars[i]
+            if c == "," || c == "，" {
+                if letterCount(chars[...i]) >= 12 { return i + 1 }
+            } else if c == " " {
+                let word = String(chars[..<i]).split(separator: " ").last.map(String.init) ?? ""
+                if Self.clauseEndings.contains(where: { word.hasSuffix($0) }), letterCount(chars[..<i]) >= 12 {
+                    return i + 1
+                }
+            }
+            i -= 1
+        }
+        return nil
     }
 
     private func flushKorean() {
@@ -346,12 +370,12 @@ final class GeminiLiveTranslateEngine: LiveSpeechEngine {
         onResult?(.sentence(korean: t, at: Date()))
     }
 
-    /// 停頓：句子已有句末標點時 1 秒就送出；話講到一半（沒有標點）則等 2 秒，避免把一句切成兩半
+    /// 停頓：句子已有句末標點時 0.7 秒就送出；話講到一半（沒有標點）則等 1.8 秒，避免把一句切成兩半
     private func scheduleIdleCheck() {
         queue.asyncAfter(deadline: .now() + 0.3) { [weak self] in
             guard let self, self.running else { return }
             if let last = self.pendingKorean.trimmingCharacters(in: .whitespaces).last {
-                let wait = Self.koreanEnds.contains(last) ? 1.0 : 2.0
+                let wait = Self.koreanEnds.contains(last) ? 0.7 : 1.8
                 if self.now() - self.lastInputAt >= wait { self.flushKorean() }
             }
             self.scheduleIdleCheck()
