@@ -115,27 +115,55 @@ final class OverlayRenderer {
             return
         }
 
-        // 由下往上排：最新一則在最下方；放不下的舊訊息自動不顯示
-        var bottom = inner.maxY
-        let visible = Array(state.entries.suffix(state.maxEntries).reversed())
         // 最亮的是「最新一則正式字幕」；正在聽的初稿另外用藍灰色
         let newestFinal = state.entries.last(where: { !$0.isDraft })?.id
         let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine]
+        let visible = Array(state.entries.suffix(state.maxEntries).reversed())
+        func text(_ index: Int, _ entry: OverlayEntry) -> (NSAttributedString, CGFloat) {
+            let t = attributedText(entry, mode: state.displayMode,
+                                   isNewest: entry.id == newestFinal || (newestFinal == nil && index == 0), metrics: m)
+            let h = ceil(t.boundingRect(with: CGSize(width: inner.width, height: .greatestFiniteMagnitude),
+                                        options: options, context: nil).height)
+            return (t, h)
+        }
+        let line = max(1, m.pxPerPt * 0.5)
+
+        if state.isLive {
+            // 直播字幕：由上往下排，最新一則在最上方（視線停在影片附近）
+            var y = top
+            for (index, entry) in visible.enumerated() {
+                let (t, h) = text(index, entry)
+                if y + h > inner.maxY {
+                    guard index == 0 else { break }   // 較舊的放不下就不顯示
+                }
+                t.draw(with: CGRect(x: inner.minX, y: y, width: inner.width, height: min(h, inner.maxY - y)),
+                       options: options, context: nil)
+                y += h + m.gap * 1.6
+                if inner.maxY - y > m.translation.lineHeight {
+                    UIColor(white: 1, alpha: 0.12).setFill()
+                    UIRectFill(CGRect(x: inner.minX, y: y - m.gap * 0.8, width: inner.width, height: line))
+                } else {
+                    break
+                }
+            }
+            return
+        }
+
+        // 聊天室：由下往上排，最新一則在最下方；放不下的舊訊息自動不顯示
+        var bottom = inner.maxY
         for (index, entry) in visible.enumerated() {
-            let text = attributedText(entry, mode: state.displayMode, isNewest: entry.id == newestFinal || (newestFinal == nil && index == 0), metrics: m)
-            let height = ceil(text.boundingRect(with: CGSize(width: inner.width, height: .greatestFiniteMagnitude),
-                                                options: options, context: nil).height)
+            let (t, height) = text(index, entry)
             var y = bottom - height
             if y < top {
                 guard index == 0 else { break }   // 較舊的放不下就不顯示
                 y = top                           // 最新一則太長：從頂端開始畫，末尾截斷
             }
-            text.draw(with: CGRect(x: inner.minX, y: y, width: inner.width, height: bottom - y),
-                      options: options, context: nil)
+            t.draw(with: CGRect(x: inner.minX, y: y, width: inner.width, height: bottom - y),
+                   options: options, context: nil)
             bottom = y - m.gap * 1.6
             if bottom - top > m.translation.lineHeight {
                 UIColor(white: 1, alpha: 0.12).setFill()
-                UIRectFill(CGRect(x: inner.minX, y: bottom + m.gap * 0.8, width: inner.width, height: max(1, m.pxPerPt * 0.5)))
+                UIRectFill(CGRect(x: inner.minX, y: bottom + m.gap * 0.8, width: inner.width, height: line))
             } else {
                 break
             }

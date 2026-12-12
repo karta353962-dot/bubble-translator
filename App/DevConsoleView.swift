@@ -18,61 +18,113 @@ private struct DevConsoleContent: View {
     var body: some View {
         NavigationStack {
             Form {
-                stepsSection
                 quickStartSection
+                sourceSection
                 pipSection
-                broadcastSection
-                statusSection
-                engineSection
-                appleSection
-                if controller.settings.strategy != .appleOnly && controller.settings.strategy != .mock {
-                    aiSection
+                Section {
+                    NavigationLink("進階設定與測試") { advancedPage }
                 }
-                settingsSection
-                captureSection
-                testSection
-                logSection
             }
-            .navigationTitle("Bubble 翻譯｜開發測試")
+            .navigationTitle("追星翻譯")
             .navigationBarTitleDisplayMode(.inline)
         }
         .onAppear { pip.setUp() }
     }
 
-    private var stepsSection: some View {
-        Section("使用步驟") {
-            Text(controller.isLiveMode
-                 ? "① 按「一鍵開始翻譯」　② 系統畫面按「開始廣播」　③ 切到 YouTube 播放韓文影片或直播（不要靜音）"
-                 : "① 按「一鍵開始翻譯」　② 系統畫面按「開始廣播」　③ 切到 Bubble 聊天室，不要再碰手機")
-                .font(.footnote)
+    /// 進階頁：開發測試用的設定、狀態與日誌
+    private var advancedPage: some View {
+        Form {
+            broadcastSection
+            pipControlSection
+            if controller.settings.strategy != .appleOnly && controller.settings.strategy != .mock {
+                aiSection
+            }
+            engineSection
+            appleSection
+            settingsSection
+            statusSection
+            captureSection
+            testSection
+            logSection
         }
+        .navigationTitle("進階設定與測試")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var isBroadcasting: Bool {
+        controller.extensionStats?.state == .running && controller.isExtensionAlive
+    }
+
+    private var needsKey: Bool {
+        controller.isLiveMode && controller.settings.liveEngine != .apple && !controller.aiConfigured
     }
 
     /// 一鍵：開即時翻譯 → 開 PiP → 叫出系統廣播畫面（系統規定最後要自己按「開始廣播」）
     private var quickStartSection: some View {
         Section {
-            Button {
-                if !controller.translationEnabled { controller.setTranslationEnabled(true) }
-                if !pip.isActive && pip.isPossible { pip.start() }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                    if !BroadcastLauncher.show() {
-                        DebugLog.log("quick start: broadcast picker not found")
-                    }
+            if isBroadcasting && controller.translationEnabled {
+                Button(role: .destructive) {
+                    controller.setTranslationEnabled(false)
+                } label: {
+                    Label("停止翻譯", systemImage: "stop.circle.fill")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                 }
-            } label: {
-                Label("一鍵開始翻譯", systemImage: "play.circle.fill")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+            } else {
+                Button {
+                    if !controller.translationEnabled { controller.setTranslationEnabled(true) }
+                    if !pip.isActive && pip.isPossible { pip.start() }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        if !BroadcastLauncher.show() {
+                            DebugLog.log("quick start: broadcast picker not found")
+                        }
+                    }
+                } label: {
+                    Label("一鍵開始翻譯", systemImage: "play.circle.fill")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(needsKey)
+                // 隱藏的系統廣播按鈕，供「一鍵開始」用程式點擊
+                .background(BroadcastPickerView().frame(width: 1, height: 1).opacity(0.01))
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(controller.isLiveMode && controller.settings.liveEngine != .apple && !controller.aiConfigured)
-            Text("按一下就會開啟即時翻譯和懸浮框，並跳出系統廣播畫面；在系統畫面按「開始廣播」即可（這一步 iOS 規定要自己按）。也可以從控制中心直接開始廣播，翻譯會自動開啟。")
-                .font(.footnote).foregroundStyle(.secondary)
+        } footer: {
+            Text(isBroadcasting && controller.translationEnabled
+                 ? "翻譯中。切到 YouTube 或 Bubble 就會在懸浮框看到字幕。"
+                 : "按下後在系統畫面按「開始廣播」，再切到 YouTube 或 Bubble 即可。也可以從控制中心直接開始廣播。")
+        }
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
+    }
+
+    private var sourceSection: some View {
+        Section("翻譯來源") {
+            Picker("翻譯來源", selection: $controller.settings.sourceMode) {
+                ForEach(CaptureMode.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .disabled(controller.translationEnabled)
+            if controller.isLiveMode {
+                Picker("語音辨識", selection: $controller.settings.liveEngine) {
+                    ForEach(LiveEngineKind.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .disabled(controller.translationEnabled)
+            }
+            if needsKey {
+                Text("⚠ 需要先到「進階設定與測試 → AI 翻譯」填好金鑰").font(.footnote).foregroundStyle(.orange)
+            }
+            if controller.translationEnabled {
+                Text("要切換來源，請先停止翻譯").font(.footnote).foregroundStyle(.secondary)
+            }
         }
     }
 
     private var pipSection: some View {
-        Section("PiP 懸浮視窗") {
+        Section("懸浮框") {
             PiPHostView(layer: pip.displayLayer)
                 .aspectRatio(controller.settings.overlayShape.aspectRatio(heightScale: controller.settings.overlayHeight),
                              contentMode: .fit)
@@ -88,6 +140,11 @@ private struct DevConsoleContent: View {
                 ForEach(FontScale.allCases) { Text($0.label).tag($0) }
             }
             .pickerStyle(.segmented)
+        }
+    }
+
+    private var pipControlSection: some View {
+        Section("PiP 懸浮視窗") {
             Text("懸浮框大小請用兩指縮放（系統控制）。縮小時會自動放大字、減少顯示則數。")
                 .font(.footnote).foregroundStyle(.secondary)
             row("PiP 顯示寬度", pip.displayWidth.map { "\(Int($0)) pt（系統回報 \(pip.rawRenderSize)）" } ?? "未開啟")
@@ -107,37 +164,16 @@ private struct DevConsoleContent: View {
     }
 
     private var broadcastSection: some View {
-        Section("螢幕廣播") {
-            Picker("翻譯來源", selection: $controller.settings.sourceMode) {
-                ForEach(CaptureMode.allCases) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .disabled(controller.translationEnabled)
+        Section("翻譯開關") {
             if controller.isLiveMode {
-                Picker("語音辨識", selection: $controller.settings.liveEngine) {
-                    ForEach(LiveEngineKind.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .disabled(controller.translationEnabled)
                 Text(controller.settings.liveEngine.footnote).font(.footnote).foregroundStyle(.secondary)
                 if controller.settings.liveEngine == .apple {
                     row("語音辨識權限", controller.speechStatusText)
-                } else if !controller.aiConfigured {
-                    Text("⚠ Gemini 聽寫需要先在下方「AI 翻譯」填好金鑰").font(.footnote).foregroundStyle(.orange)
                 }
-            }
-            if controller.translationEnabled {
-                Text("要切換來源，請先關閉「即時翻譯」").font(.footnote).foregroundStyle(.secondary)
             }
             Toggle("即時翻譯", isOn: Binding(
                 get: { controller.translationEnabled },
                 set: { controller.setTranslationEnabled($0) }))
-            HStack {
-                BroadcastPickerView()
-                    .frame(width: 56, height: 56)
-                Text("點左側按鈕開始／停止螢幕廣播\n（系統畫面選「追星翻譯廣播」）")
-                    .font(.footnote)
-            }
             if BroadcastPickerView.extensionBundleID == nil {
                 Text("⚠ 找不到廣播擴充程式（.appex），請檢查 IPA 內容").foregroundStyle(.red)
             }
