@@ -279,7 +279,12 @@ final class LiveTranslationController: ObservableObject {
         DebugLog.log("app: broadcast started")
         pipeline.reset()
         liveReceiver.reset()
-        if translationEnabled {
+        if !translationEnabled {
+            // 從控制中心直接開廣播時，自動開啟翻譯（離開 App 會自動開懸浮框）
+            DebugLog.log("broadcast started while translation off → auto-enable")
+            setTranslationEnabled(true)
+            overlay.status = .waiting
+        } else {
             overlay.status = .waiting
             if isLiveMode { startLive() }
         }
@@ -683,8 +688,12 @@ final class LiveTranslationController: ObservableObject {
         refineIssued += 1
         let cutoff = batch.last!.at.addingTimeInterval(0.5)
         let segments = batch.map { SourceSegment(text: $0.korean, speaker: .artist, observedAt: $0.at, mode: .live) }
+        // 口譯模型的初稿（同一時段）一起給 AI 參考，辨識錯字時以它的意思為準
+        let since = batch.first!.at.addingTimeInterval(-6)
+        let hint = recentDrafts.filter { $0.time >= since }.suffix(4).map(\.text).joined(separator: " ")
         let request = TranslationRequest(segments: segments, context: context.context(), sourceLanguage: "ko",
-                                         targetLanguage: "zh-Hant", mode: .live, artistProfileID: glossary.artistId)
+                                         targetLanguage: "zh-Hant", mode: .live, artistProfileID: glossary.artistId,
+                                         hint: hint)
         context.record(segments)
         do {
             try quota.consume(.openAICompatible)

@@ -29,6 +29,8 @@ struct TranslationRequest {
     let targetLanguage: String
     let mode: TranslationMode
     let artistProfileID: String?
+    /// 即時字幕：同一段話的口譯模型初稿，只用來判斷語音辨識聽錯的字
+    var hint: String? = nil
 }
 
 struct TranslatedSegment: Identifiable {

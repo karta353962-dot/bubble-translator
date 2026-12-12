@@ -19,6 +19,7 @@ private struct DevConsoleContent: View {
         NavigationStack {
             Form {
                 stepsSection
+                quickStartSection
                 pipSection
                 broadcastSection
                 statusSection
@@ -41,9 +42,32 @@ private struct DevConsoleContent: View {
     private var stepsSection: some View {
         Section("使用步驟") {
             Text(controller.isLiveMode
-                 ? "① 啟動 PiP　② 開啟「即時翻譯」　③ 點廣播按鈕 → 開始廣播　④ 切到 YouTube 播放韓文影片或直播（不要靜音）"
-                 : "① 啟動 PiP　② 開啟「即時翻譯」　③ 點廣播按鈕 → 開始廣播　④ 切到 Bubble 聊天室，不要再碰手機")
+                 ? "① 按「一鍵開始翻譯」　② 系統畫面按「開始廣播」　③ 切到 YouTube 播放韓文影片或直播（不要靜音）"
+                 : "① 按「一鍵開始翻譯」　② 系統畫面按「開始廣播」　③ 切到 Bubble 聊天室，不要再碰手機")
                 .font(.footnote)
+        }
+    }
+
+    /// 一鍵：開即時翻譯 → 開 PiP → 叫出系統廣播畫面（系統規定最後要自己按「開始廣播」）
+    private var quickStartSection: some View {
+        Section {
+            Button {
+                if !controller.translationEnabled { controller.setTranslationEnabled(true) }
+                if !pip.isActive && pip.isPossible { pip.start() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    if !BroadcastLauncher.show() {
+                        DebugLog.log("quick start: broadcast picker not found")
+                    }
+                }
+            } label: {
+                Label("一鍵開始翻譯", systemImage: "play.circle.fill")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(controller.isLiveMode && controller.settings.liveEngine != .apple && !controller.aiConfigured)
+            Text("按一下就會開啟即時翻譯和懸浮框，並跳出系統廣播畫面；在系統畫面按「開始廣播」即可（這一步 iOS 規定要自己按）。也可以從控制中心直接開始廣播，翻譯會自動開啟。")
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
@@ -351,12 +375,26 @@ private struct AppleStatusRow: View {
     }
 }
 
+/// 用程式點系統廣播按鈕，叫出「開始廣播」畫面。
+enum BroadcastLauncher {
+    static weak var picker: RPSystemBroadcastPickerView?
+
+    @discardableResult
+    static func show() -> Bool {
+        guard let picker,
+              let button = picker.subviews.compactMap({ $0 as? UIButton }).first else { return false }
+        button.sendActions(for: .touchUpInside)
+        return true
+    }
+}
+
 /// 系統螢幕廣播按鈕；自動尋找內嵌的廣播擴充程式（側載工具可能改寫 bundle ID）。
 struct BroadcastPickerView: UIViewRepresentable {
     func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
         let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 56, height: 56))
         picker.preferredExtension = Self.extensionBundleID
         picker.showsMicrophoneButton = false
+        BroadcastLauncher.picker = picker
         return picker
     }
 
