@@ -15,65 +15,121 @@ private struct DevConsoleContent: View {
     @EnvironmentObject private var controller: LiveTranslationController
     @ObservedObject var pip: PiPController
 
+    @AppStorage(AppTheme.storageKey) private var themeRaw = AppTheme.default.rawValue
+    private var p: ThemePalette { (AppTheme(rawValue: themeRaw) ?? .default).palette }
+
     var body: some View {
         NavigationStack {
-            Form {
-                quickStartSection
-                sourceSection
-                pipSection
-                Section {
-                    NavigationLink("進階設定與測試") { advancedPage }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    previewCard
+                    sourceCard
+                }
+                .padding(.horizontal, ThemePalette.pagePadding)
+                .padding(.top, 4)
+                .padding(.bottom, 24)
+            }
+            .background(p.background.ignoresSafeArea())
+            .safeAreaInset(edge: .bottom) { startBar }
+            .navigationTitle("追星翻譯")
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    NavigationLink { advancedPage } label: {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(p.accent)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(p.accentSoft))
+                    }
+                    .accessibilityLabel("設定")
                 }
             }
-            .navigationTitle("追星翻譯")
-            .navigationBarTitleDisplayMode(.inline)
         }
+        .tint(p.accent)
+        .animation(.easeInOut(duration: 0.25), value: themeRaw)
         .onAppear { pip.setUp() }
     }
 
-    /// 進階頁：開發測試用的設定、狀態與日誌
-    private var advancedPage: some View {
-        Form {
-            broadcastSection
-            pipControlSection
-            if controller.settings.strategy != .appleOnly && controller.settings.strategy != .mock {
-                aiSection
-            }
-            engineSection
-            appleSection
-            settingsSection
-            statusSection
-            captureSection
-            testSection
-            logSection
-        }
-        .navigationTitle("進階設定與測試")
-        .navigationBarTitleDisplayMode(.inline)
-    }
+    // MARK: 主畫面
 
     private var isBroadcasting: Bool {
         controller.extensionStats?.state == .running && controller.isExtensionAlive
     }
 
+    private var isRunning: Bool { isBroadcasting && controller.translationEnabled }
+
     private var needsKey: Bool {
-        controller.isLiveMode && controller.settings.liveEngine != .apple && !controller.aiConfigured
+        (controller.isLiveMode && controller.settings.liveEngine != .apple || !controller.isLiveMode)
+            && controller.settings.strategy != .appleOnly && controller.settings.strategy != .mock
+            && !controller.aiConfigured
     }
 
-    /// 一鍵：開即時翻譯 → 開 PiP → 叫出系統廣播畫面（系統規定最後要自己按「開始廣播」）
-    private var quickStartSection: some View {
-        Section {
-            if isBroadcasting && controller.translationEnabled {
-                Button(role: .destructive) {
-                    controller.setTranslationEnabled(false)
-                } label: {
-                    Label("停止翻譯", systemImage: "stop.circle.fill")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
-            } else {
-                Button {
+    /// 狀態：只用既有狀態，語意色不隨主題改變
+    private var status: (text: String, color: Color) {
+        if case .error = controller.overlay.status, controller.translationEnabled {
+            return ("連線異常，重試中", ThemePalette.danger)
+        }
+        if controller.overlay.status == .quotaExceeded { return ("額度已達上限", ThemePalette.danger) }
+        if isRunning { return (controller.isLiveMode ? "聆聽中" : "翻譯中", ThemePalette.success) }
+        if controller.translationEnabled { return ("等待開始廣播", ThemePalette.warning) }
+        return ("尚未開始", ThemePalette.idle)
+    }
+
+    /// 字幕預覽：內容就是實際懸浮框的畫面（不跟主題變色），外面包一層主題深色框
+    private var previewCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            PiPHostView(layer: pip.displayLayer)
+                .aspectRatio(controller.settings.overlayShape.aspectRatio(heightScale: controller.settings.overlayHeight),
+                             contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(6)
+                .background(RoundedRectangle(cornerRadius: ThemePalette.cardRadius, style: .continuous).fill(p.preview))
+                .overlay(
+                    RoundedRectangle(cornerRadius: ThemePalette.cardRadius, style: .continuous)
+                        .strokeBorder(p.accent.opacity(isRunning ? 0.6 : 0), lineWidth: 1)
+                )
+            StatusPill(text: status.text, color: status.color)
+        }
+    }
+
+    /// 翻譯來源
+    private var sourceCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                ThemeIcon(systemName: controller.isLiveMode ? "waveform" : "bubble.left.and.bubble.right", palette: p)
+                Text("翻譯來源").font(.headline).foregroundStyle(p.text)
+            }
+            ThemedSegmented(options: CaptureMode.allCases.map { (value: $0, title: $0.label) },
+                            selection: $controller.settings.sourceMode,
+                            palette: p,
+                            disabled: controller.translationEnabled)
+            if needsKey {
+                Label("請先到右上角「設定」填好 AI 金鑰", systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(ThemePalette.warning)
+            } else if controller.translationEnabled {
+                Label("停止翻譯後才能切換來源", systemImage: "lock")
+                    .font(.footnote)
+                    .foregroundStyle(p.textSecondary)
+            }
+        }
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: ThemePalette.cardRadius, style: .continuous).fill(p.card))
+        .overlay(RoundedRectangle(cornerRadius: ThemePalette.cardRadius, style: .continuous)
+                    .strokeBorder(p.border, lineWidth: 1))
+    }
+
+    /// 底部固定的開始／停止按鈕（單手好按）
+    private var startBar: some View {
+        VStack(spacing: 8) {
+            Button {
+                if isRunning {
+                    controller.setTranslationEnabled(false)   // 會一併結束廣播
+                    if pip.isActive { pip.stop() }
+                } else {
+                    // 一鍵：開即時翻譯 → 開懸浮框 → 叫出系統廣播畫面（iOS 規定最後要自己按「開始廣播」）
                     if !controller.translationEnabled { controller.setTranslationEnabled(true) }
                     if !pip.isActive && pip.isPossible { pip.start() }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
@@ -81,72 +137,130 @@ private struct DevConsoleContent: View {
                             DebugLog.log("quick start: broadcast picker not found")
                         }
                     }
-                } label: {
-                    Label("一鍵開始翻譯", systemImage: "play.circle.fill")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, minHeight: 44)
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(needsKey)
-                // 隱藏的系統廣播按鈕，供「一鍵開始」用程式點擊
-                .background(BroadcastPickerView().frame(width: 1, height: 1).opacity(0.01))
+            } label: {
+                Label(isRunning ? "停止翻譯" : "開始翻譯",
+                      systemImage: isRunning ? "stop.fill" : "play.fill")
+                    .font(.headline)
+                    .foregroundStyle(p.onAccent)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: ThemePalette.buttonHeight)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(isRunning ? p.stop : (needsKey ? p.textSecondary.opacity(0.5) : p.accent))
+                    )
             }
-        } footer: {
-            Text(isBroadcasting && controller.translationEnabled
-                 ? "翻譯中。切到 YouTube 或 Bubble 就會在懸浮框看到字幕。"
-                 : "按下後在系統畫面按「開始廣播」，再切到 YouTube 或 Bubble 即可。也可以從控制中心直接開始廣播。")
+            .buttonStyle(PressableButtonStyle())
+            .disabled(!isRunning && needsKey)
+            // 隱藏的系統廣播按鈕，供上面的按鈕用程式點擊
+            .background(BroadcastPickerView().frame(width: 1, height: 1).opacity(0.01))
+
+            Text(isRunning
+                 ? "切到 YouTube 或 Bubble，字幕會顯示在懸浮框"
+                 : "按下後在系統畫面點「開始廣播」")
+                .font(.footnote)
+                .foregroundStyle(p.textSecondary)
         }
-        .listRowInsets(EdgeInsets())
-        .listRowBackground(Color.clear)
+        .padding(.horizontal, ThemePalette.pagePadding)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+        .background(p.background.opacity(0.96).ignoresSafeArea(edges: .bottom))
     }
 
-    private var sourceSection: some View {
-        Section("翻譯來源") {
-            Picker("翻譯來源", selection: $controller.settings.sourceMode) {
-                ForEach(CaptureMode.allCases) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .disabled(controller.translationEnabled)
-            if controller.isLiveMode {
-                Picker("語音辨識", selection: $controller.settings.liveEngine) {
-                    ForEach(LiveEngineKind.allCases) { Text($0.label).tag($0) }
+    // MARK: 設定頁
+
+    private var advancedPage: some View {
+        Form {
+            Section("外觀") {
+                NavigationLink { ThemePickerView(selection: $themeRaw) } label: {
+                    HStack {
+                        ThemeRowLabel(title: "主題配色", systemName: "paintpalette", palette: p)
+                        Spacer()
+                        Text((AppTheme(rawValue: themeRaw) ?? .default).name).foregroundStyle(p.textSecondary)
+                    }
                 }
-                .pickerStyle(.segmented)
-                .disabled(controller.translationEnabled)
             }
-            if needsKey {
-                Text("⚠ 需要先到「進階設定與測試 → AI 翻譯」填好金鑰").font(.footnote).foregroundStyle(.orange)
+            .listRowBackground(p.card)
+            overlayStyleSection.listRowBackground(p.card)
+            if controller.isLiveMode { liveEngineSection.listRowBackground(p.card) }
+            if controller.settings.strategy != .appleOnly && controller.settings.strategy != .mock {
+                aiSection.listRowBackground(p.card)
             }
-            if controller.translationEnabled {
-                Text("要切換來源，請先停止翻譯").font(.footnote).foregroundStyle(.secondary)
+            engineSection.listRowBackground(p.card)
+            appleSection.listRowBackground(p.card)
+            settingsSection.listRowBackground(p.card)
+            Section("開發測試") {
+                NavigationLink { devPage } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "hammer")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(p.textSecondary)
+                            .frame(width: 30, height: 30)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(p.border))
+                        Text("狀態、擷取參數與日誌")
+                    }
+                }
             }
+            .listRowBackground(p.card)
         }
+        .scrollContentBackground(.hidden)
+        .background(p.background.ignoresSafeArea())
+        .navigationTitle("設定")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
-    private var pipSection: some View {
-        Section("懸浮框") {
-            PiPHostView(layer: pip.displayLayer)
-                .aspectRatio(controller.settings.overlayShape.aspectRatio(heightScale: controller.settings.overlayHeight),
-                             contentMode: .fit)
-                .frame(maxHeight: 260)
-                .listRowInsets(EdgeInsets())
-            Picker("形狀", selection: $controller.settings.overlayShape) {
+    private var devPage: some View {
+        Form {
+            broadcastSection.listRowBackground(p.card)
+            pipControlSection.listRowBackground(p.card)
+            statusSection.listRowBackground(p.card)
+            captureSection.listRowBackground(p.card)
+            testSection.listRowBackground(p.card)
+            logSection.listRowBackground(p.card)
+        }
+        .scrollContentBackground(.hidden)
+        .background(p.background.ignoresSafeArea())
+        .navigationTitle("開發測試")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var overlayStyleSection: some View {
+        Section {
+            Picker(selection: $controller.settings.overlayShape) {
                 ForEach(OverlayShape.allCases) { Text($0.label).tag($0) }
+            } label: { ThemeRowLabel(title: "形狀", systemName: "rectangle.on.rectangle", palette: p) }
+            Stepper(value: $controller.settings.overlayHeight, in: 0.4...1, step: 0.1) {
+                ThemeRowLabel(title: "高度 \(Int((controller.settings.overlayHeight * 100).rounded()))%",
+                              systemName: "arrow.up.and.down", palette: p)
             }
-            .pickerStyle(.segmented)
-            Stepper("高度 \(Int((controller.settings.overlayHeight * 100).rounded()))%",
-                    value: $controller.settings.overlayHeight, in: 0.4...1, step: 0.1)
-            Picker("字級", selection: $controller.settings.fontScale) {
+            Picker(selection: $controller.settings.fontScale) {
                 ForEach(FontScale.allCases) { Text($0.label).tag($0) }
+            } label: { ThemeRowLabel(title: "字級", systemName: "textformat.size", palette: p) }
+        } header: {
+            Text("懸浮框")
+        } footer: {
+            Text("懸浮框大小可以用兩指縮放。")
+        }
+    }
+
+    private var liveEngineSection: some View {
+        Section {
+            Picker(selection: $controller.settings.liveEngine) {
+                ForEach(LiveEngineKind.allCases) { Text($0.label).tag($0) }
+            } label: { ThemeRowLabel(title: "語音辨識", systemName: "waveform", palette: p) }
+            .disabled(controller.translationEnabled)
+            if controller.settings.liveEngine == .apple {
+                row("語音辨識權限", controller.speechStatusText)
             }
-            .pickerStyle(.segmented)
+        } header: {
+            Text("直播語音")
+        } footer: {
+            Text(controller.settings.liveEngine.footnote)
         }
     }
 
     private var pipControlSection: some View {
         Section("PiP 懸浮視窗") {
-            Text("懸浮框大小請用兩指縮放（系統控制）。縮小時會自動放大字、減少顯示則數。")
-                .font(.footnote).foregroundStyle(.secondary)
             row("PiP 顯示寬度", pip.displayWidth.map { "\(Int($0)) pt（系統回報 \(pip.rawRenderSize)）" } ?? "未開啟")
             HStack {
                 Button(pip.isActive ? "停止 PiP" : "啟動 PiP") {
@@ -165,12 +279,6 @@ private struct DevConsoleContent: View {
 
     private var broadcastSection: some View {
         Section("翻譯開關") {
-            if controller.isLiveMode {
-                Text(controller.settings.liveEngine.footnote).font(.footnote).foregroundStyle(.secondary)
-                if controller.settings.liveEngine == .apple {
-                    row("語音辨識權限", controller.speechStatusText)
-                }
-            }
             Toggle("即時翻譯", isOn: Binding(
                 get: { controller.translationEnabled },
                 set: { controller.setTranslationEnabled($0) }))
