@@ -118,9 +118,11 @@ final class OverlayRenderer {
         // 由下往上排：最新一則在最下方；放不下的舊訊息自動不顯示
         var bottom = inner.maxY
         let visible = Array(state.entries.suffix(state.maxEntries).reversed())
+        // 最亮的是「最新一則正式字幕」；正在聽的初稿另外用藍灰色
+        let newestFinal = state.entries.last(where: { !$0.isDraft })?.id
         let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine]
         for (index, entry) in visible.enumerated() {
-            let text = attributedText(entry, mode: state.displayMode, isNewest: index == 0, metrics: m)
+            let text = attributedText(entry, mode: state.displayMode, isNewest: entry.id == newestFinal || (newestFinal == nil && index == 0), metrics: m)
             let height = ceil(text.boundingRect(with: CGSize(width: inner.width, height: .greatestFiniteMagnitude),
                                                 options: options, context: nil).height)
             var y = bottom - height
@@ -141,7 +143,7 @@ final class OverlayRenderer {
     }
 
     private func attributedText(_ entry: OverlayEntry, mode: DisplayMode, isNewest: Bool, metrics m: Metrics) -> NSAttributedString {
-        let alpha: CGFloat = (isNewest ? 1 : 0.7) * (entry.isDraft ? 0.75 : 1)
+        let alpha: CGFloat = entry.isDraft ? 0.9 : (isNewest ? 1 : 0.6)
         let result = NSMutableAttributedString()
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping
@@ -154,8 +156,8 @@ final class OverlayRenderer {
             ]))
         }
         result.append(NSAttributedString(string: entry.translated, attributes: [
-            .font: isNewest ? m.translation : m.translationOld,
-            .foregroundColor: UIColor(white: 1, alpha: alpha),
+            .font: isNewest && !entry.isDraft ? m.translation : m.translationOld,
+            .foregroundColor: entry.isDraft ? UIColor(red: 0.6, green: 0.75, blue: 0.95, alpha: alpha) : UIColor(white: 1, alpha: alpha),
             .paragraphStyle: paragraph,
         ]))
         return result
