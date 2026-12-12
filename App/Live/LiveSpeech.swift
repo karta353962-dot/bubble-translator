@@ -31,7 +31,7 @@ enum LiveEngineKind: String, Codable, CaseIterable, Identifiable {
     var footnote: String {
         switch self {
         case .geminiLive:
-            return "聲音連續串流給 Google 的即時口譯模型，聽出韓文後每句（長句會在子句處先切一段）交給 AI 翻譯，字幕約慢 1～2 秒。每句用 1 次 AI 額度（說話密集時每分鐘約 15～20 次）；額度用完或請求太頻繁時，改用即時口譯模型自己的翻譯（字較暗）。會多用約每分鐘 3 MB 網路流量。"
+            return "聲音連續串流給 Google 的即時口譯模型，邊聽邊先顯示即時口譯模型的翻譯（字較暗），每句講完再用 AI 翻譯（含詞彙表、上下文）取代成正式字幕。AI 每 3 秒最多送一次（期間的句子合併送），每分鐘最多約 20 次額度。會多用約每分鐘 3 MB 網路流量。"
         case .apple:
             return "iPhone 語音辨識把韓文轉成文字（不支援本機韓文辨識的手機會連網辨識），再交給 AI 翻譯。字幕約慢 2～4 秒；常把一句話切成碎片，背景音樂大、多人同時說話時容易聽錯。"
         case .gemini:

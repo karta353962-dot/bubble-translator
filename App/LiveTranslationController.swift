@@ -528,6 +528,9 @@ final class LiveTranslationController: ObservableObject {
     }
 
     private func stopLive() {
+        refineFlushTask?.cancel()
+        refineFlushTask = nil
+        pendingSentences.removeAll()
         liveReceiver.setEnabled(false)
         liveEngine.value?.stop()
         liveEngine.value = nil
@@ -551,16 +554,9 @@ final class LiveTranslationController: ObservableObject {
             overlay.status = .waiting
             render()
         case .subtitle(let id, let korean, let chinese, _):
-            // 初稿（即時口譯模型的中文）通常比精譯還晚出來，平常不顯示，只留著備用：
-            // 精譯失敗時拿來補那一句；AI 額度用完或連續失敗時才直接顯示初稿。
-            rememberDraft(id: id, text: chinese)
-            if refineFallback {
-                overlay.upsert(OverlayEntry(id: id, source: korean, translated: chinese, time: Date(), isDraft: true))
-                if case .error = overlay.status {} else { overlay.status = .waiting }
-                render()
-            }
+            showDraft(id: id, korean: korean, chinese: chinese)
         case .sentence(let korean, let at):
-            refine(korean, closedAt: at)
+            enqueueSentence(korean, at: at)
         case .connected:
             overlay.status = .waiting
             render()
@@ -579,56 +575,106 @@ final class LiveTranslationController: ObservableObject {
     }
 
     // MARK: - 即時口譯精譯
+    //
+    // 畫面：即時口譯模型的中文（初稿，字較暗）邊講邊長出來；同一段的 AI 精譯回來後取代初稿。
+    // 被取代的初稿 id 記在 suppressedDrafts，之後模型再更新那一行也不會重新冒出來（避免重複）。
+    // 送精譯有節流：兩次請求至少間隔 refineInterval 秒，期間聽到的句子合併成一次送出，
+    // 避免碰到 Gemini 每分鐘次數上限；被限流時暫時拉長間隔。
 
     private var refineIssued = 0
     private var refineNext = 0
     private var refineDone: [Int: (entry: OverlayEntry?, cutoff: Date)] = [:]
-    private var refineQuotaLogged = false
-    /// 精譯暫時不能用（額度用完或連續失敗）：直接顯示初稿
-    private var refineFallback = false
     private var refineFailStreak = 0
     private var lastRefineCutoff = Date.distantPast
     private var recentDrafts: [(id: UUID, text: String, time: Date)] = []
-
-    private func rememberDraft(id: UUID, text: String) {
-        if let i = recentDrafts.firstIndex(where: { $0.id == id }) {
-            recentDrafts[i].text = text
-        } else {
-            recentDrafts.append((id, text, Date()))
-            if recentDrafts.count > 30 { recentDrafts.removeFirst(recentDrafts.count - 30) }
-        }
-    }
-
-    /// 譯文裡韓文字太多（模型照抄原文）就當作沒翻好
-    private static func looksUntranslated(_ text: String) -> Bool {
-        var hangul = 0, letters = 0
-        for s in text.unicodeScalars where CharacterSet.letters.contains(s) {
-            letters += 1
-            if (0xAC00...0xD7A3).contains(s.value) || (0x1100...0x11FF).contains(s.value) || (0x3130...0x318F).contains(s.value) {
-                hangul += 1
-            }
-        }
-        return letters == 0 || Double(hangul) / Double(letters) > 0.3
-    }
+    private var suppressedDrafts: Set<UUID> = []
+    private var pendingSentences: [(korean: String, at: Date)] = []
+    private var lastRefineSentAt = Date.distantPast
+    private var refineBackoffUntil = Date.distantPast
+    private var refineFlushTask: Task<Void, Never>?
+    private static let refineInterval: TimeInterval = 3.0
+    private static let refineBackoffInterval: TimeInterval = 6.0
 
     private func refineReset() {
-        refineFallback = false
-        refineFailStreak = 0
-        lastRefineCutoff = .distantPast
-        recentDrafts.removeAll()
         refineIssued = 0
         refineNext = 0
         refineDone.removeAll()
-        refineQuotaLogged = false
+        refineFailStreak = 0
+        lastRefineCutoff = .distantPast
+        recentDrafts.removeAll()
+        suppressedDrafts.removeAll()
+        pendingSentences.removeAll()
+        lastRefineSentAt = .distantPast
+        refineBackoffUntil = .distantPast
+        refineFlushTask?.cancel()
+        refineFlushTask = nil
     }
 
-    /// 把即時口譯聽到的一整句韓文交給 AI（含詞彙表、上下文）重新翻譯，完成後依序取代初稿。
-    private func refine(_ korean: String, closedAt: Date) {
+    private func showDraft(id: UUID, korean: String, chinese: String) {
+        if let i = recentDrafts.firstIndex(where: { $0.id == id }) {
+            recentDrafts[i].text = chinese
+        } else {
+            recentDrafts.append((id, chinese, Date()))
+            if recentDrafts.count > 30 { recentDrafts.removeFirst(recentDrafts.count - 30) }
+        }
+        guard !suppressedDrafts.contains(id) else { return }
+        overlay.upsert(OverlayEntry(id: id, source: korean, translated: chinese, time: Date(), isDraft: true))
+        if case .error = overlay.status {} else { overlay.status = .waiting }
+        render()
+    }
+
+    /// 精譯結果整理：去掉模型偶爾附上的「原文 → 譯文」前半段；韓文比中文多就當作沒翻好
+    private static func cleanRefined(_ text: String) -> String? {
+        var t = text
+        for arrow in ["->", "→"] {
+            if let r = t.range(of: arrow, options: .backwards) { t = String(t[r.upperBound...]) }
+        }
+        t = t.trimmingCharacters(in: .whitespacesAndNewlines)
+        var hangul = 0, han = 0, letters = 0
+        for s in t.unicodeScalars where CharacterSet.letters.contains(s) {
+            letters += 1
+            switch s.value {
+            case 0xAC00...0xD7A3, 0x1100...0x11FF, 0x3130...0x318F: hangul += 1
+            case 0x4E00...0x9FFF, 0x3400...0x4DBF: han += 1
+            default: break
+            }
+        }
+        if letters == 0 { return nil }
+        if hangul > 0 && (han == 0 || Double(hangul) / Double(letters) > 0.5) { return nil }
+        return t
+    }
+
+    private func enqueueSentence(_ korean: String, at: Date) {
         metrics.liveUtterances += 1
+        pendingSentences.append((korean, at))
+        scheduleRefineFlush()
+    }
+
+    private func scheduleRefineFlush() {
+        guard refineFlushTask == nil, !pendingSentences.isEmpty else { return }
+        let interval = Date() < refineBackoffUntil ? Self.refineBackoffInterval : Self.refineInterval
+        let wait = max(0, lastRefineSentAt.addingTimeInterval(interval).timeIntervalSinceNow)
+        refineFlushTask = Task { [weak self] in
+            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+            guard !Task.isCancelled, let self else { return }
+            self.refineFlushTask = nil
+            self.flushSentences()
+        }
+    }
+
+    private func flushSentences() {
+        guard !pendingSentences.isEmpty else { return }
+        let batch = pendingSentences
+        pendingSentences.removeAll()
+        lastRefineSentAt = Date()
+        refine(batch.map(\.korean).joined(separator: " "), closedAt: batch.last!.at, parts: batch.count)
+    }
+
+    /// 把聽到的韓文交給 AI（含詞彙表、上下文）翻譯，完成後依序取代初稿。
+    private func refine(_ korean: String, closedAt: Date, parts: Int) {
         let seq = refineIssued
         refineIssued += 1
-        // 初稿比韓文原文晚約 1 秒出來：這句結束後 1 秒內建立的初稿也算這句的
-        let cutoff = closedAt.addingTimeInterval(1.0)
+        let cutoff = closedAt.addingTimeInterval(0.5)
         let segment = SourceSegment(text: korean, speaker: .artist, observedAt: closedAt, mode: .live)
         let request = TranslationRequest(segments: [segment], context: context.context(), sourceLanguage: "ko",
                                          targetLanguage: "zh-Hant", mode: .live, artistProfileID: glossary.artistId)
@@ -636,79 +682,78 @@ final class LiveTranslationController: ObservableObject {
         do {
             try quota.consume(.openAICompatible)
         } catch {
-            if !refineQuotaLogged {
-                refineQuotaLogged = true
-                DebugLog.log("live refine skipped (AI quota): \(error.localizedDescription) → drafts only")
-            }
-            if !refineFallback { DebugLog.log("live refine → show drafts (quota)") }
-            refineFallback = true
-            refineFinished(seq, entry: nil, cutoff: cutoff, useDrafts: false)
+            DebugLog.log("live refine #\(seq) skipped (app AI limit): \(error.localizedDescription) → keep drafts")
+            refineBackoffUntil = Date().addingTimeInterval(20)
+            refineFinished(seq, entry: nil, cutoff: cutoff)
             return
         }
-        refineQuotaLogged = false
         metrics.translationRequests += 1
         let provider = self.ai!
         let generation = self.generation
         let started = Date()
         Task { [weak self] in
             var entry: OverlayEntry?
+            var rateLimited = false
             do {
-                var text = ""
+                var text: String?
                 for attempt in 0..<2 {
                     let results = try await provider.translateLive(request)
-                    text = results.map(\.translated).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !Self.looksUntranslated(text) { break }
-                    DebugLog.log("live refine #\(seq) untranslated (try \(attempt + 1)): \(text.prefix(40))")
-                    text = ""
+                    let raw = results.map(\.translated).joined(separator: " ")
+                    text = Self.cleanRefined(raw)
+                    if text != nil { break }
+                    DebugLog.log("live refine #\(seq) untranslated (try \(attempt + 1)): \(raw.prefix(40))")
                 }
-                if !text.isEmpty { entry = OverlayEntry(id: segment.id, source: korean, translated: text, time: closedAt) }
+                if let text { entry = OverlayEntry(id: segment.id, source: korean, translated: text, time: closedAt) }
                 let ms = Date().timeIntervalSince(started) * 1000
-                DebugLog.log(String(format: "live refine #%d %.0fms: %@ → %@", seq, ms, String(korean.prefix(60)), String(text.prefix(60))))
+                DebugLog.log(String(format: "live refine #%d %.0fms x%d: %@ → %@", seq, ms, parts,
+                                    String(korean.prefix(60)), String((text ?? "-").prefix(60))))
             } catch {
+                if case TranslationError.rateLimited = error { rateLimited = true }
                 DebugLog.log("live refine #\(seq) failed: \(error.localizedDescription)")
             }
             let finalEntry = entry
+            let limited = rateLimited
             await MainActor.run {
                 guard let self, self.generation == generation else { return }
+                if limited { self.refineBackoffUntil = Date().addingTimeInterval(30) }
                 if finalEntry == nil {
                     self.metrics.translationFailures += 1
                     self.refineFailStreak += 1
-                    if self.refineFailStreak >= 3, !self.refineFallback {
-                        self.refineFallback = true
-                        DebugLog.log("live refine → show drafts (3 failures in a row)")
-                    }
                 } else {
                     self.metrics.aiDirect += 1
                     self.refineFailStreak = 0
-                    if self.refineFallback { DebugLog.log("live refine recovered → hide drafts") }
-                    self.refineFallback = false
                 }
-                self.refineFinished(seq, entry: finalEntry, cutoff: cutoff, useDrafts: true)
+                self.refineFinished(seq, entry: finalEntry, cutoff: cutoff)
             }
         }
     }
 
-    /// 精譯可能不按順序回來：依序放上 PiP。失敗或額度用完的那句保留初稿。
-    private func refineFinished(_ seq: Int, entry: OverlayEntry?, cutoff: Date, useDrafts: Bool) {
-        var entry = entry
-        if entry == nil, useDrafts, !refineFallback {
-            // 精譯失敗：用這句期間的初稿補上
-            let from = lastRefineCutoff
-            let text = recentDrafts.filter { $0.time > from && $0.time <= cutoff }.map(\.text).joined(separator: " ")
-            if !text.isEmpty { entry = OverlayEntry(id: UUID(), source: "", translated: text, time: cutoff) }
-        }
+    /// 精譯可能不按順序回來：依序放上 PiP。失敗的那段用期間的初稿補成一般字幕。
+    private func refineFinished(_ seq: Int, entry: OverlayEntry?, cutoff: Date) {
         refineDone[seq] = (entry, cutoff)
         var changed = false
         while let done = refineDone.removeValue(forKey: refineNext) {
             refineNext += 1
-            lastRefineCutoff = max(lastRefineCutoff, done.cutoff)
-            if let e = done.entry {
-                let latency = Date().timeIntervalSince(e.time) * 1000
-                metrics.latenciesMs.append(latency)
-                if metrics.latenciesMs.count > 200 { metrics.latenciesMs.removeFirst() }
-                overlay.insertFinal(e, removingDraftsBefore: done.cutoff)
-                changed = true
+            var e = done.entry
+            if e == nil {
+                let from = lastRefineCutoff
+                let text = recentDrafts.filter { $0.time > from && $0.time <= done.cutoff }.map(\.text).joined(separator: " ")
+                if !text.isEmpty { e = OverlayEntry(id: UUID(), source: "", translated: text, time: done.cutoff) }
             }
+            lastRefineCutoff = max(lastRefineCutoff, done.cutoff)
+            // 這段期間開始的初稿都由這則取代，之後不再顯示
+            for d in recentDrafts where d.time <= done.cutoff { suppressedDrafts.insert(d.id) }
+            if let e {
+                if e.time > Date.distantPast, done.entry != nil {
+                    let latency = Date().timeIntervalSince(e.time) * 1000
+                    metrics.latenciesMs.append(latency)
+                    if metrics.latenciesMs.count > 200 { metrics.latenciesMs.removeFirst() }
+                }
+                overlay.insertFinal(e, removingDraftsBefore: done.cutoff)
+            } else {
+                overlay.entries.removeAll { $0.isDraft && $0.time <= done.cutoff }
+            }
+            changed = true
         }
         if changed { render() }
     }
