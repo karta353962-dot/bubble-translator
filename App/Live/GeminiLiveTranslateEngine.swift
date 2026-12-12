@@ -346,11 +346,14 @@ final class GeminiLiveTranslateEngine: LiveSpeechEngine {
         onResult?(.sentence(korean: t, at: Date()))
     }
 
-    /// 停頓超過 1.2 秒：把累積的韓文當成一句送出
+    /// 停頓：句子已有句末標點時 1 秒就送出；話講到一半（沒有標點）則等 2 秒，避免把一句切成兩半
     private func scheduleIdleCheck() {
         queue.asyncAfter(deadline: .now() + 0.3) { [weak self] in
             guard let self, self.running else { return }
-            if !self.pendingKorean.isEmpty, self.now() - self.lastInputAt >= 1.2 { self.flushKorean() }
+            if let last = self.pendingKorean.trimmingCharacters(in: .whitespaces).last {
+                let wait = Self.koreanEnds.contains(last) ? 1.0 : 2.0
+                if self.now() - self.lastInputAt >= wait { self.flushKorean() }
+            }
             self.scheduleIdleCheck()
         }
     }
