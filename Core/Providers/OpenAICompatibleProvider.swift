@@ -91,7 +91,10 @@ final class OpenAICompatibleProvider: TranslationProvider {
             "temperature": 0.3,
             "messages": messages,
         ]
+        // 被拒絕過就記住（存在手機裡，下次開 App 不必再白送一次）
+        let rejectedKey = "reasoningRejected|\(config.baseURL)|\(config.model)"
         let sendReasoning = config.reasoningEffort != nil && !reasoningRejected.value
+            && !UserDefaults.standard.bool(forKey: rejectedKey)
         if sendReasoning, let effort = config.reasoningEffort { body["reasoning_effort"] = effort }
         let timeout = timeout ?? config.timeout
 
@@ -99,6 +102,7 @@ final class OpenAICompatibleProvider: TranslationProvider {
             return try await send(body, url: url, apiKey: apiKey, timeout: timeout)
         } catch TranslationError.badResponse(let detail) where sendReasoning && detail.hasPrefix("HTTP 400") {
             reasoningRejected.value = true
+            UserDefaults.standard.set(true, forKey: rejectedKey)
             DebugLog.log("reasoning_effort rejected, retrying without it: \(detail.prefix(160))")
             body.removeValue(forKey: "reasoning_effort")
             return try await send(body, url: url, apiKey: apiKey, timeout: timeout)
