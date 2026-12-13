@@ -207,8 +207,8 @@ final class LiveTranslationController: ObservableObject {
             DebugLog.log("overlay shape → \(settings.overlayShape.rawValue)")
         }
         overlay.displayMode = settings.displayMode
-        // 直播字幕只留最近 2～3 句，字比較大、好讀
-        overlay.maxEntries = isLiveMode ? min(settings.maxEntries, 3) : settings.maxEntries
+        // 直播字幕與聊天室各自設定要顯示幾句
+        overlay.maxEntries = isLiveMode ? settings.liveMaxEntries : settings.maxEntries
         overlay.isLive = isLiveMode
         AppGroup.defaults.set(settings.sourceMode.rawValue, forKey: SharedKey.captureMode)
         let source = (settings.sourceMode, settings.liveEngine)
@@ -533,6 +533,7 @@ final class LiveTranslationController: ObservableObject {
     }
 
     private func stopLive() {
+        logRefineStats()
         refineFlushTask?.cancel()
         refineFlushTask = nil
         pendingSentences.removeAll()
@@ -598,6 +599,14 @@ final class LiveTranslationController: ObservableObject {
     private var draftCovered: [UUID: String] = [:]
     private var rateLimitStreak = 0
     private var refinePausedUntil = Date.distantPast
+    /// 精譯用的短期前文：最近幾句韓文與已確認的中文（同一場直播內，重新開始或換來源就清空）
+    private var liveHistory: [(id: UUID, korean: String, chinese: String?)] = []
+    private static let historyLimit = 5
+    /// 本場統計：精譯耗時、被丟棄的過期結果
+    private var refineLatencies: [Double] = []
+    private var staleDiscarded = 0
+    private var lastRenderAt = Date.distantPast
+    private var draftRenderPending = false
     private var pendingSentences: [(korean: String, at: Date)] = []
     private var lastRefineSentAt = Date.distantPast
     private var refineBackoffUntil = Date.distantPast
@@ -605,7 +614,20 @@ final class LiveTranslationController: ObservableObject {
     private static let refineInterval: TimeInterval = 3.0
     private static let refineBackoffInterval: TimeInterval = 8.0
 
+    /// 本場精譯統計（P50／P95、請求數、被丟棄的過期結果）
+    private func logRefineStats() {
+        guard !refineLatencies.isEmpty else { return }
+        let s = refineLatencies.sorted()
+        func pct(_ p: Double) -> Int { Int(s[min(s.count - 1, Int(Double(s.count - 1) * p))].rounded()) }
+        DebugLog.log("live refine stats: ok=\(s.count) issued=\(refineIssued) p50=\(pct(0.5))ms p95=\(pct(0.95))ms staleDiscarded=\(staleDiscarded)")
+    }
+
     private func refineReset() {
+        // 新的一場：舊場次還沒回來的精譯結果一律丟棄（換來源時也會走到這裡）
+        generation += 1
+        liveHistory.removeAll()
+        refineLatencies.removeAll()
+        staleDiscarded = 0
         refineIssued = 0
         refineNext = 0
         refineDone.removeAll()
@@ -653,7 +675,22 @@ final class LiveTranslationController: ObservableObject {
             overlay.entries.removeAll { drop.contains($0.id) }
         }
         if case .error = overlay.status {} else { overlay.status = .waiting }
-        render()
+        // 藍字一小段一小段長出來：最多每 0.3 秒重畫一次，避免閃爍；一行講完時立刻畫
+        if isFinal { render() } else { renderThrottled() }
+    }
+
+    private func renderThrottled() {
+        let since = Date().timeIntervalSince(lastRenderAt)
+        if since >= 0.3 { render(); return }
+        guard !draftRenderPending else { return }
+        draftRenderPending = true
+        let delay = UInt64((0.3 - since) * 1_000_000_000)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: delay)
+            guard let self else { return }
+            self.draftRenderPending = false
+            self.render()
+        }
     }
 
     /// 去掉初稿裡已被精譯涵蓋的前半段（初稿通常是往後接著長；若前面被改寫，就以字數估計）
@@ -723,10 +760,17 @@ final class LiveTranslationController: ObservableObject {
         // 口譯模型的初稿（同一時段）一起給 AI 參考，辨識錯字時以它的意思為準
         let since = batch.first!.at.addingTimeInterval(-6)
         let hint = recentDrafts.filter { $0.time >= since }.suffix(4).map(\.text).joined(separator: " ")
-        let request = TranslationRequest(segments: segments, context: context.context(), sourceLanguage: "ko",
+        // 前文：最近幾句「韓文 → 已確認的中文」（還沒翻好的只放韓文），只供理解，不重翻
+        let history = liveHistory.suffix(Self.historyLimit).map { h in
+            SourceSegment(text: h.chinese.map { "\(h.korean) → \($0)" } ?? h.korean,
+                          speaker: .artist, observedAt: Date(), mode: .live)
+        }
+        let request = TranslationRequest(segments: segments, context: Array(history), sourceLanguage: "ko",
                                          targetLanguage: "zh-Hant", mode: .live, artistProfileID: glossary.artistId,
                                          hint: hint)
         context.record(segments)
+        liveHistory += segments.map { (id: $0.id, korean: $0.text, chinese: String?.none) }
+        if liveHistory.count > 20 { liveHistory.removeFirst(liveHistory.count - 20) }
         // 連續被 Gemini 限流（多半是當天免費額度用完）：暫停精譯，直接用初稿，不再浪費次數
         if Date() < refinePausedUntil {
             refineFinished(seq, entries: [], cutoff: cutoff)
@@ -770,8 +814,18 @@ final class LiveTranslationController: ObservableObject {
             }
             let finalEntries = entries
             let limited = rateLimited
+            let elapsedMs = Date().timeIntervalSince(started) * 1000
             await MainActor.run {
-                guard let self, self.generation == generation else { return }
+                guard let self else { return }
+                guard self.generation == generation else {
+                    self.staleDiscarded += 1
+                    DebugLog.log("live refine #\(seq) discarded (old session)")
+                    return
+                }
+                if !finalEntries.isEmpty { self.refineLatencies.append(elapsedMs) }
+                for e in finalEntries {
+                    if let i = self.liveHistory.firstIndex(where: { $0.id == e.id }) { self.liveHistory[i].chinese = e.translated }
+                }
                 if limited {
                     self.refineBackoffUntil = Date().addingTimeInterval(60)
                     self.rateLimitStreak += 1
@@ -838,6 +892,7 @@ final class LiveTranslationController: ObservableObject {
     // MARK: - 畫面
 
     private func render() {
+        lastRenderAt = Date()
         guard let buffer = renderer.render(overlay) else { return }
         pip.display(buffer)
     }

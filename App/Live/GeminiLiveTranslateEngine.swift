@@ -256,7 +256,8 @@ final class GeminiLiveTranslateEngine: LiveSpeechEngine {
     private func splitCompletedSentences() {
         while true {
             let chars = Array(chinese)
-            if let i = chars.indices.first(where: { Self.sentenceEnds.contains(chars[$0]) && $0 >= 5 }) {
+            // 句末標點就換行（「我很好奇。」這種短句也切開，不跟下一句黏在一起）
+            if let i = chars.indices.first(where: { Self.sentenceEnds.contains(chars[$0]) && $0 >= 2 }) {
                 // 連續的標點（例如「！？」）一起留在這一行
                 var end = i + 1
                 while end < chars.count, Self.sentenceEnds.contains(chars[end]) { end += 1 }
@@ -268,8 +269,19 @@ final class GeminiLiveTranslateEngine: LiveSpeechEngine {
                 if !chinese.isEmpty { lineStartedAt = now() }
                 continue
             }
-            if chars.count > 46 {
-                let cut = chars[20...].lastIndex(where: { "，,、 ".contains($0) }).map { $0 + 1 } ?? 40
+            // 一直講沒有句號：這行已經開了 4 秒以上、超過 20 字，就在逗號先換行，不必等十幾秒
+            if chars.count > 20, now() - lineStartedAt > 4,
+               let comma = chars[12...].lastIndex(where: { "，,、".contains($0) }) {
+                let line = String(chars[...comma])
+                let rest = String(chars[(comma + 1)...])
+                chinese = line
+                finishLine()
+                chinese = rest.trimmingCharacters(in: .whitespaces)
+                if !chinese.isEmpty { lineStartedAt = now() }
+                continue
+            }
+            if chars.count > 36 {
+                let cut = chars[16...].lastIndex(where: { "，,、 ".contains($0) }).map { $0 + 1 } ?? 32
                 let line = String(chars[..<cut])
                 let rest = String(chars[cut...])
                 chinese = line
@@ -338,7 +350,7 @@ final class GeminiLiveTranslateEngine: LiveSpeechEngine {
         }
     }
 
-    private static let clauseEndings = ["는데", "은데", "인데", "는데요", "지만", "니까", "으니까", "어서", "아서", "해서", "고", "면", "거든", "거든요", "잖아", "잖아요"]
+    private static let clauseEndings = ["는데", "은데", "인데", "는데요", "지만", "니까", "으니까", "어서", "아서", "해서", "거든", "거든요", "잖아", "잖아요"]
 
     /// 找最後一個「逗號」或「子句連接詞尾＋空白」的位置，前面至少 12 個字
     private func clauseCut(_ chars: [Character]) -> Int? {

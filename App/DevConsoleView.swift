@@ -24,6 +24,7 @@ private struct DevConsoleContent: View {
                 VStack(alignment: .leading, spacing: 20) {
                     previewCard
                     sourceCard
+                    overlayCard
                 }
                 .padding(.horizontal, ThemePalette.pagePadding)
                 .padding(.top, 4)
@@ -121,6 +122,44 @@ private struct DevConsoleContent: View {
                     .strokeBorder(p.border, lineWidth: 1))
     }
 
+    /// 懸浮框設定：放在首頁，調整時上面的預覽會跟著變，不用切到設定頁
+    private var overlayCard: some View {
+        let live = controller.isLiveMode
+        let lines = live ? $controller.settings.liveMaxEntries : $controller.settings.maxEntries
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                ThemeIcon(systemName: "pip", palette: p)
+                Text("懸浮框").font(.headline).foregroundStyle(p.text)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("形狀").font(.subheadline).foregroundStyle(p.textSecondary)
+                ThemedSegmented(options: OverlayShape.allCases.map { (value: $0, title: $0.label) },
+                                selection: $controller.settings.overlayShape, palette: p)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("字級").font(.subheadline).foregroundStyle(p.textSecondary)
+                ThemedSegmented(options: FontScale.allCases.map { (value: $0, title: $0.label) },
+                                selection: $controller.settings.fontScale, palette: p)
+            }
+            Divider().overlay(p.border)
+            Stepper(value: $controller.settings.overlayHeight, in: 0.4...1, step: 0.1) {
+                Text("高度 \(Int((controller.settings.overlayHeight * 100).rounded()))%").foregroundStyle(p.text)
+            }
+            Divider().overlay(p.border)
+            Stepper(value: lines, in: live ? 2...6 : 3...5) {
+                Text(live ? "顯示 \(lines.wrappedValue) 句" : "顯示最近 \(lines.wrappedValue) 則").foregroundStyle(p.text)
+            }
+            Text(live ? "包含正在聽的藍字。句數多時建議把高度調高或字級調小，放不下的舊句子會自動不顯示。"
+                      : "放不下的舊訊息會自動不顯示。懸浮框大小也可以用兩指縮放。")
+                .font(.footnote)
+                .foregroundStyle(p.textSecondary)
+        }
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: ThemePalette.cardRadius, style: .continuous).fill(p.card))
+        .overlay(RoundedRectangle(cornerRadius: ThemePalette.cardRadius, style: .continuous)
+                    .strokeBorder(p.border, lineWidth: 1))
+    }
+
     /// 底部固定的開始／停止按鈕（單手好按）
     private var startBar: some View {
         VStack(spacing: 8) {
@@ -181,7 +220,6 @@ private struct DevConsoleContent: View {
                 }
             }
             .listRowBackground(p.card)
-            overlayStyleSection.listRowBackground(p.card)
             if controller.isLiveMode { liveEngineSection.listRowBackground(p.card) }
             if controller.settings.strategy != .appleOnly && controller.settings.strategy != .mock {
                 aiSection.listRowBackground(p.card)
@@ -222,25 +260,6 @@ private struct DevConsoleContent: View {
         .background(p.background.ignoresSafeArea())
         .navigationTitle("開發測試")
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private var overlayStyleSection: some View {
-        Section {
-            Picker(selection: $controller.settings.overlayShape) {
-                ForEach(OverlayShape.allCases) { Text($0.label).tag($0) }
-            } label: { ThemeRowLabel(title: "形狀", systemName: "rectangle.on.rectangle", palette: p) }
-            Stepper(value: $controller.settings.overlayHeight, in: 0.4...1, step: 0.1) {
-                ThemeRowLabel(title: "高度 \(Int((controller.settings.overlayHeight * 100).rounded()))%",
-                              systemName: "arrow.up.and.down", palette: p)
-            }
-            Picker(selection: $controller.settings.fontScale) {
-                ForEach(FontScale.allCases) { Text($0.label).tag($0) }
-            } label: { ThemeRowLabel(title: "字級", systemName: "textformat.size", palette: p) }
-        } header: {
-            Text("懸浮框")
-        } footer: {
-            Text("懸浮框大小可以用兩指縮放。")
-        }
     }
 
     private var liveEngineSection: some View {
@@ -436,7 +455,6 @@ private struct DevConsoleContent: View {
             Picker("顯示", selection: $controller.settings.displayMode) {
                 ForEach(DisplayMode.allCases) { Text($0.label).tag($0) }
             }
-            Stepper("顯示最近 \(controller.settings.maxEntries) 則", value: $controller.settings.maxEntries, in: 3...5)
             Picker("圖片／貼圖裡的文字", selection: $controller.settings.imageTextPolicy) {
                 ForEach(ImageTextPolicy.allCases) { Text($0.label).tag($0) }
             }

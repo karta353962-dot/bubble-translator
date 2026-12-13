@@ -93,6 +93,8 @@ struct AppSettings: Codable, Equatable {
     var artistSide: ChatSide = .left
     var displayMode: DisplayMode = .chineseOnly
     var maxEntries: Int = 4
+    /// 直播語音模式懸浮框最多顯示幾句（含正在聽的藍字）
+    var liveMaxEntries: Int = 3
     var strategy: TranslationStrategy = .aiWithFallback
     var aiPresetID: String = "gemini"
     var aiBaseURL: String = ProviderPreset.find("gemini").baseURL
@@ -129,6 +131,7 @@ struct AppSettings: Codable, Equatable {
         artistSide = try c.decodeIfPresent(ChatSide.self, forKey: .artistSide) ?? d.artistSide
         displayMode = try c.decodeIfPresent(DisplayMode.self, forKey: .displayMode) ?? d.displayMode
         maxEntries = try c.decodeIfPresent(Int.self, forKey: .maxEntries) ?? d.maxEntries
+        liveMaxEntries = try c.decodeIfPresent(Int.self, forKey: .liveMaxEntries) ?? d.liveMaxEntries
         strategy = try c.decodeIfPresent(TranslationStrategy.self, forKey: .strategy) ?? d.strategy
         aiPresetID = try c.decodeIfPresent(String.self, forKey: .aiPresetID) ?? d.aiPresetID
         aiBaseURL = try c.decodeIfPresent(String.self, forKey: .aiBaseURL) ?? d.aiBaseURL
