@@ -730,7 +730,8 @@ final class LiveTranslationController: ObservableObject {
         }
         if t.isEmpty || t.contains("未取得譯文") { return nil }
         if letters == 0 { return nil }
-        if hangul > 0 && (han == 0 || Double(hangul) / Double(letters) > 0.5) { return nil }
+        // 字幕不該出現任何韓文字（例如「불리소的大小便」），有就當作沒翻好
+        if hangul > 0 { return nil }
         return t
     }
 
@@ -805,11 +806,18 @@ final class LiveTranslationController: ObservableObject {
                 for attempt in 0..<2 {
                     let results = try await provider.translateLive(request)
                     let cleaned = zip(segments, results).map { (seg, r) in (seg, Self.cleanRefined(r.translated)) }
-                    let bad = cleaned.filter { $0.1 == nil }.count
-                    if bad == 0 || attempt == 1 {
+                    // 沒翻好（含韓文、空白）或模型少回了幾則，都算沒翻好
+                    let bad = cleaned.filter { $0.1 == nil }.count + (segments.count - cleaned.count)
+                    if bad == 0 {
                         entries = cleaned.compactMap { seg, text in
                             text.map { OverlayEntry(id: seg.id, source: seg.text, translated: $0, time: seg.observedAt) }
                         }
+                        break
+                    }
+                    if attempt == 1 {
+                        // 重翻還是有沒翻好的：整批改用初稿顯示，避免字幕少一句或出現韓文
+                        DebugLog.log("live refine #\(seq) untranslated \(bad)/\(segments.count) after retry → keep drafts")
+                        entries = []
                         break
                     }
                     DebugLog.log("live refine #\(seq) untranslated \(bad)/\(segments.count) (try \(attempt + 1))")
