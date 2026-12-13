@@ -613,6 +613,7 @@ final class LiveTranslationController: ObservableObject {
     private var refineFlushTask: Task<Void, Never>?
     private static let refineInterval: TimeInterval = 3.0
     private static let refineBackoffInterval: TimeInterval = 8.0
+    private static let draftCatchUp: TimeInterval = 1.0
 
     /// 本場精譯統計（P50／P95、請求數、被丟棄的過期結果）
     private func logRefineStats() {
@@ -744,7 +745,10 @@ final class LiveTranslationController: ObservableObject {
     private func scheduleRefineFlush() {
         guard refineFlushTask == nil, !pendingSentences.isEmpty else { return }
         let interval = Date() < refineBackoffUntil ? Self.refineBackoffInterval : Self.refineInterval
-        let wait = max(0, lastRefineSentAt.addingTimeInterval(interval).timeIntervalSinceNow)
+        // 句子聽完後再等約 1 秒才送精譯：讓口譯模型的初稿先翻完，AI 拿到完整的參考翻譯，
+        // 比較能把聽錯的字修回來（白字因此晚約 1 秒，藍字不受影響）
+        let draftWait = pendingSentences.last!.at.addingTimeInterval(Self.draftCatchUp).timeIntervalSinceNow
+        let wait = max(0, lastRefineSentAt.addingTimeInterval(interval).timeIntervalSinceNow, draftWait)
         refineFlushTask = Task { [weak self] in
             if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
             guard !Task.isCancelled, let self else { return }
@@ -770,7 +774,7 @@ final class LiveTranslationController: ObservableObject {
         let segments = batch.map { SourceSegment(text: $0.korean, speaker: .artist, observedAt: $0.at, mode: .live) }
         // 口譯模型的初稿（同一時段）一起給 AI 參考，辨識錯字時以它的意思為準
         let since = batch.first!.at.addingTimeInterval(-6)
-        let hint = recentDrafts.filter { $0.time >= since }.suffix(4).map(\.text).joined(separator: " ")
+        let hint = recentDrafts.filter { $0.time >= since }.suffix(5).map(\.text).joined(separator: " ")
         // 前文：最近幾句「韓文 → 已確認的中文」（還沒翻好的只放韓文），只供理解，不重翻
         let history = liveHistory.suffix(Self.historyLimit).map { h in
             SourceSegment(text: h.chinese.map { "\(h.korean) → \($0)" } ?? h.korean,
