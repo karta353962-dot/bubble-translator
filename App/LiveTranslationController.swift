@@ -594,12 +594,13 @@ final class LiveTranslationController: ObservableObject {
     private var lastRefineCutoff = Date.distantPast
     private var recentDrafts: [(id: UUID, text: String, time: Date)] = []
     private var suppressedDrafts: Set<UUID> = []
+    private var growingDraftID: UUID?
     private var pendingSentences: [(korean: String, at: Date)] = []
     private var lastRefineSentAt = Date.distantPast
     private var refineBackoffUntil = Date.distantPast
     private var refineFlushTask: Task<Void, Never>?
     private static let refineInterval: TimeInterval = 3.0
-    private static let refineBackoffInterval: TimeInterval = 6.0
+    private static let refineBackoffInterval: TimeInterval = 8.0
 
     private func refineReset() {
         refineIssued = 0
@@ -609,6 +610,7 @@ final class LiveTranslationController: ObservableObject {
         lastRefineCutoff = .distantPast
         recentDrafts.removeAll()
         suppressedDrafts.removeAll()
+        growingDraftID = nil
         pendingSentences.removeAll()
         lastRefineSentAt = .distantPast
         refineBackoffUntil = .distantPast
@@ -624,10 +626,19 @@ final class LiveTranslationController: ObservableObject {
             if recentDrafts.count > 30 { recentDrafts.removeFirst(recentDrafts.count - 30) }
         }
         guard !suppressedDrafts.contains(id) else { return }
-        // 只留目前正在長的那一行；講完的初稿收起來，等精譯取代（避免畫面上好幾句分不清哪句是現在）
-        overlay.entries.removeAll { $0.isDraft && ($0.id != id || isFinal) }
+        // 講完的初稿不收起來：原地留著藍字，等 AI 精譯回來在同一個位置換成白字
+        // （以前是先消失、過一兩秒白字才在別的位置冒出來，看起來一直跳）
+        overlay.upsert(OverlayEntry(id: id, source: korean, translated: chinese, time: Date(), isDraft: true))
         if !isFinal {
-            overlay.upsert(OverlayEntry(id: id, source: korean, translated: chinese, time: Date(), isDraft: true))
+            growingDraftID = id
+        } else if growingDraftID == id {
+            growingDraftID = nil
+        }
+        // 等精譯的藍字最多留 3 行（精譯一直失敗時避免越堆越多；失敗的那段之後會用初稿補成白字）
+        let waiting = overlay.entries.filter { $0.isDraft && $0.id != growingDraftID }
+        if waiting.count > 3 {
+            let drop = Set(waiting.prefix(waiting.count - 3).map(\.id))
+            overlay.entries.removeAll { drop.contains($0.id) }
         }
         if case .error = overlay.status {} else { overlay.status = .waiting }
         render()
@@ -735,7 +746,7 @@ final class LiveTranslationController: ObservableObject {
             let limited = rateLimited
             await MainActor.run {
                 guard let self, self.generation == generation else { return }
-                if limited { self.refineBackoffUntil = Date().addingTimeInterval(30) }
+                if limited { self.refineBackoffUntil = Date().addingTimeInterval(60) }
                 if finalEntries.isEmpty {
                     self.metrics.translationFailures += 1
                     self.refineFailStreak += 1
@@ -762,15 +773,17 @@ final class LiveTranslationController: ObservableObject {
                 if !text.isEmpty { list = [OverlayEntry(id: UUID(), source: "", translated: text, time: done.cutoff)] }
             }
             lastRefineCutoff = max(lastRefineCutoff, done.cutoff)
-            // 這段期間開始的初稿都由精譯取代，之後不再顯示
-            for d in recentDrafts where d.time <= done.cutoff { suppressedDrafts.insert(d.id) }
-            overlay.entries.removeAll { $0.isDraft && $0.time <= done.cutoff }
+            // 這段期間開始的初稿都由精譯取代，之後不再顯示；
+            // 但「還在長的那一行」不動，等它講完、下一次精譯再取代（避免講到一半整行消失）
+            let growing = growingDraftID
+            for d in recentDrafts where d.time <= done.cutoff && d.id != growing { suppressedDrafts.insert(d.id) }
+            overlay.entries.removeAll { $0.isDraft && $0.time <= done.cutoff && $0.id != growing }
             for e in list {
                 if !done.entries.isEmpty {
                     metrics.latenciesMs.append(Date().timeIntervalSince(e.time) * 1000)
                     if metrics.latenciesMs.count > 200 { metrics.latenciesMs.removeFirst() }
                 }
-                overlay.insertFinal(e, removingDraftsBefore: done.cutoff)
+                overlay.insertFinal(e, removingDraftsBefore: done.cutoff, keeping: growing)
             }
             changed = true
         }

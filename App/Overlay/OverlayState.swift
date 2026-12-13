@@ -83,8 +83,8 @@ struct OverlayState: Equatable {
     }
 
     /// 加入一則精譯，並移除在 cutoff 之前建立的初稿；精譯放在剩下的初稿前面。
-    mutating func insertFinal(_ entry: OverlayEntry, removingDraftsBefore cutoff: Date) {
-        entries.removeAll { $0.isDraft && $0.time <= cutoff }
+    mutating func insertFinal(_ entry: OverlayEntry, removingDraftsBefore cutoff: Date, keeping keep: UUID? = nil) {
+        entries.removeAll { $0.isDraft && $0.time <= cutoff && $0.id != keep }
         let index = entries.firstIndex(where: \.isDraft) ?? entries.count
         entries.insert(entry, at: index)
         if entries.count > 10 { entries.removeFirst(entries.count - 10) }

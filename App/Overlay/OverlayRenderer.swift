@@ -121,7 +121,8 @@ final class OverlayRenderer {
         let visible = Array(state.entries.suffix(state.maxEntries).reversed())
         func text(_ index: Int, _ entry: OverlayEntry) -> (NSAttributedString, CGFloat) {
             let t = attributedText(entry, mode: state.displayMode,
-                                   isNewest: entry.id == newestFinal || (newestFinal == nil && index == 0), metrics: m)
+                                   isNewest: entry.id == newestFinal || (newestFinal == nil && index == 0),
+                                   live: state.isLive, metrics: m)
             let h = ceil(t.boundingRect(with: CGSize(width: inner.width, height: .greatestFiniteMagnitude),
                                         options: options, context: nil).height)
             return (t, h)
@@ -170,7 +171,8 @@ final class OverlayRenderer {
         }
     }
 
-    private func attributedText(_ entry: OverlayEntry, mode: DisplayMode, isNewest: Bool, metrics m: Metrics) -> NSAttributedString {
+    private func attributedText(_ entry: OverlayEntry, mode: DisplayMode, isNewest: Bool, live: Bool,
+                                metrics m: Metrics) -> NSAttributedString {
         let alpha: CGFloat = entry.isDraft ? 0.9 : (isNewest ? 1 : 0.6)
         let result = NSMutableAttributedString()
         let paragraph = NSMutableParagraphStyle()
@@ -184,7 +186,8 @@ final class OverlayRenderer {
             ]))
         }
         result.append(NSAttributedString(string: entry.translated, attributes: [
-            .font: isNewest && !entry.isDraft ? m.translation : m.translationOld,
+            // 直播字幕：每行字型一樣，只用顏色深淺區分新舊／藍字白字，避免藍轉白或換最新一行時字寬改變、換行跳動
+            .font: live ? m.translation : (isNewest && !entry.isDraft ? m.translation : m.translationOld),
             .foregroundColor: entry.isDraft ? UIColor(red: 0.6, green: 0.75, blue: 0.95, alpha: alpha) : UIColor(white: 1, alpha: alpha),
             .paragraphStyle: paragraph,
         ]))
