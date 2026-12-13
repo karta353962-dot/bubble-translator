@@ -595,6 +595,9 @@ final class LiveTranslationController: ObservableObject {
     private var recentDrafts: [(id: UUID, text: String, time: Date)] = []
     private var suppressedDrafts: Set<UUID> = []
     private var growingDraftID: UUID?
+    private var draftCovered: [UUID: String] = [:]
+    private var rateLimitStreak = 0
+    private var refinePausedUntil = Date.distantPast
     private var pendingSentences: [(korean: String, at: Date)] = []
     private var lastRefineSentAt = Date.distantPast
     private var refineBackoffUntil = Date.distantPast
@@ -611,6 +614,9 @@ final class LiveTranslationController: ObservableObject {
         recentDrafts.removeAll()
         suppressedDrafts.removeAll()
         growingDraftID = nil
+        draftCovered.removeAll()
+        rateLimitStreak = 0
+        refinePausedUntil = .distantPast
         pendingSentences.removeAll()
         lastRefineSentAt = .distantPast
         refineBackoffUntil = .distantPast
@@ -628,7 +634,13 @@ final class LiveTranslationController: ObservableObject {
         guard !suppressedDrafts.contains(id) else { return }
         // 講完的初稿不收起來：原地留著藍字，等 AI 精譯回來在同一個位置換成白字
         // （以前是先消失、過一兩秒白字才在別的位置冒出來，看起來一直跳）
-        overlay.upsert(OverlayEntry(id: id, source: korean, translated: chinese, time: Date(), isDraft: true))
+        // 這行前半段已經被精譯（白字）顯示過的話，藍字只顯示後面還沒翻到的部分，避免同一句話藍白各出現一次
+        let shown = Self.uncovered(chinese, covered: draftCovered[id])
+        if shown.isEmpty {
+            overlay.entries.removeAll { $0.id == id }
+        } else {
+            overlay.upsert(OverlayEntry(id: id, source: korean, translated: shown, time: Date(), isDraft: true))
+        }
         if !isFinal {
             growingDraftID = id
         } else if growingDraftID == id {
@@ -642,6 +654,15 @@ final class LiveTranslationController: ObservableObject {
         }
         if case .error = overlay.status {} else { overlay.status = .waiting }
         render()
+    }
+
+    /// 去掉初稿裡已被精譯涵蓋的前半段（初稿通常是往後接著長；若前面被改寫，就以字數估計）
+    private static func uncovered(_ text: String, covered: String?) -> String {
+        guard let covered, !covered.isEmpty else { return text }
+        let rest: Substring = text.hasPrefix(covered) ? text.dropFirst(covered.count)
+            : (text.count > covered.count ? text.dropFirst(covered.count) : "")
+        let junk = CharacterSet.whitespaces.union(.punctuationCharacters)
+        return String(rest.drop(while: { $0.unicodeScalars.allSatisfy(junk.contains) }))
     }
 
     /// 精譯結果整理：去掉模型偶爾附上的「原文 → 譯文」前半段；韓文比中文多就當作沒翻好
@@ -706,6 +727,11 @@ final class LiveTranslationController: ObservableObject {
                                          targetLanguage: "zh-Hant", mode: .live, artistProfileID: glossary.artistId,
                                          hint: hint)
         context.record(segments)
+        // 連續被 Gemini 限流（多半是當天免費額度用完）：暫停精譯，直接用初稿，不再浪費次數
+        if Date() < refinePausedUntil {
+            refineFinished(seq, entries: [], cutoff: cutoff)
+            return
+        }
         do {
             try quota.consume(.openAICompatible)
         } catch {
@@ -746,7 +772,17 @@ final class LiveTranslationController: ObservableObject {
             let limited = rateLimited
             await MainActor.run {
                 guard let self, self.generation == generation else { return }
-                if limited { self.refineBackoffUntil = Date().addingTimeInterval(60) }
+                if limited {
+                    self.refineBackoffUntil = Date().addingTimeInterval(60)
+                    self.rateLimitStreak += 1
+                    if self.rateLimitStreak >= 3 {
+                        self.refinePausedUntil = Date().addingTimeInterval(300)
+                        self.rateLimitStreak = 0
+                        DebugLog.log("live refine paused 5 min (rate limited 3x in a row; daily quota may be used up) → drafts only")
+                    }
+                } else if !finalEntries.isEmpty {
+                    self.rateLimitStreak = 0
+                }
                 if finalEntries.isEmpty {
                     self.metrics.translationFailures += 1
                     self.refineFailStreak += 1
@@ -776,7 +812,15 @@ final class LiveTranslationController: ObservableObject {
             // 這段期間開始的初稿都由精譯取代，之後不再顯示；
             // 但「還在長的那一行」不動，等它講完、下一次精譯再取代（避免講到一半整行消失）
             let growing = growingDraftID
-            for d in recentDrafts where d.time <= done.cutoff && d.id != growing { suppressedDrafts.insert(d.id) }
+            for d in recentDrafts where d.time <= done.cutoff && d.id != growing {
+                suppressedDrafts.insert(d.id)
+                draftCovered[d.id] = nil
+            }
+            // 還在長的那行：目前為止的內容算是已翻好，之後只顯示新長出來的部分
+            if let g = growing, let d = recentDrafts.first(where: { $0.id == g }), d.time <= done.cutoff {
+                draftCovered[g] = d.text
+                overlay.entries.removeAll { $0.id == g }   // 新的字長出來時會再出現
+            }
             overlay.entries.removeAll { $0.isDraft && $0.time <= done.cutoff && $0.id != growing }
             for e in list {
                 if !done.entries.isEmpty {

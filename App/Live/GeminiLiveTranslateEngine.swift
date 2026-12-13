@@ -233,7 +233,8 @@ final class GeminiLiveTranslateEngine: LiveSpeechEngine {
         }
         if (field(content, "turnComplete") as? Bool) == true || (field(content, "generationComplete") as? Bool) == true {
             finishLine()
-            if (field(content, "turnComplete") as? Bool) == true { flushKorean() }
+            // 話還沒講完（沒有句末標點）先不送，交給停頓判斷，避免切出「지금 좀」「그래서」這種半句
+            if (field(content, "turnComplete") as? Bool) == true, endsSentence(pendingKorean) { flushKorean() }
         }
     }
 
@@ -370,12 +371,17 @@ final class GeminiLiveTranslateEngine: LiveSpeechEngine {
         onResult?(.sentence(korean: t, at: Date()))
     }
 
-    /// 停頓：句子已有句末標點時 0.7 秒就送出；話講到一半（沒有標點）則等 1.8 秒，避免把一句切成兩半
+    private func endsSentence(_ text: String) -> Bool {
+        guard let last = text.trimmingCharacters(in: .whitespaces).last else { return true }
+        return Self.koreanEnds.contains(last)
+    }
+
+    /// 停頓：句子已有句末標點時 0.7 秒就送出；話講到一半（沒有標點）則等 3 秒，避免把一句切成兩半
     private func scheduleIdleCheck() {
         queue.asyncAfter(deadline: .now() + 0.3) { [weak self] in
             guard let self, self.running else { return }
             if let last = self.pendingKorean.trimmingCharacters(in: .whitespaces).last {
-                let wait = Self.koreanEnds.contains(last) ? 0.7 : 1.8
+                let wait = Self.koreanEnds.contains(last) ? 0.7 : 3.0
                 if self.now() - self.lastInputAt >= wait { self.flushKorean() }
             }
             self.scheduleIdleCheck()
