@@ -534,6 +534,8 @@ final class LiveTranslationController: ObservableObject {
 
     private func stopLive() {
         logRefineStats()
+        // 停止後才回來的精譯結果不要再畫到字幕上
+        generation += 1
         refineFlushTask?.cancel()
         refineFlushTask = nil
         pendingSentences.removeAll()
@@ -614,6 +616,7 @@ final class LiveTranslationController: ObservableObject {
     private static let refineInterval: TimeInterval = 3.0
     private static let refineBackoffInterval: TimeInterval = 8.0
     private static let draftCatchUp: TimeInterval = 1.0
+    private var dailyLimitLogged = false
 
     /// 本場精譯統計（P50／P95、請求數、被丟棄的過期結果）
     private func logRefineStats() {
@@ -626,6 +629,7 @@ final class LiveTranslationController: ObservableObject {
     private func refineReset() {
         // 新的一場：舊場次還沒回來的精譯結果一律丟棄（換來源時也會走到這裡）
         generation += 1
+        dailyLimitLogged = false
         liveHistory.removeAll()
         refineLatencies.removeAll()
         staleDiscarded = 0
@@ -794,13 +798,22 @@ final class LiveTranslationController: ObservableObject {
         do {
             try quota.consume(.openAICompatible)
         } catch {
-            DebugLog.log("live refine #\(seq) skipped (app AI limit): \(error.localizedDescription) → keep drafts")
+            if case TranslationError.quotaExceeded = error {
+                // 每日上限只記一次，避免整份 log 都是同一行
+                if !dailyLimitLogged {
+                    dailyLimitLogged = true
+                    DebugLog.log("live refine stopped: app daily AI limit reached (used \(quota.usedToday(.openAICompatible))/\(settings.aiPerDay)) → drafts only (raise「每天最多」in settings)")
+                }
+            } else {
+                DebugLog.log("live refine #\(seq) skipped (app AI limit): \(error.localizedDescription) → keep drafts")
+            }
             refineBackoffUntil = Date().addingTimeInterval(20)
             refineFinished(seq, entries: [], cutoff: cutoff)
             return
         }
         metrics.translationRequests += 1
         let provider = self.ai!
+        let refineQuota = self.quota
         let generation = self.generation
         let started = Date()
         Task { [weak self] in
@@ -825,6 +838,8 @@ final class LiveTranslationController: ObservableObject {
                         break
                     }
                     DebugLog.log("live refine #\(seq) untranslated \(bad)/\(segments.count) (try \(attempt + 1))")
+                    // 重翻也是一次 Gemini 請求，要算進每日次數
+                    await MainActor.run { try? refineQuota.consume(.openAICompatible) }
                 }
                 let ms = Date().timeIntervalSince(started) * 1000
                 DebugLog.log(String(format: "live refine #%d %.0fms x%d: %@ → %@", seq, ms, segments.count,

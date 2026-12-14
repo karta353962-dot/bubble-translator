@@ -52,7 +52,7 @@ final class OpenAICompatibleProvider: TranslationProvider {
         let content = try await complete(messages: [
             ["role": "system", "content": prompt.system],
             ["role": "user", "content": prompt.user],
-        ], timeout: 8)
+        ], timeout: 5)   // 精譯依序顯示：一則卡住會擋住後面的白字，所以不等太久（平常 0.5～1.5 秒）
         return PromptBuilder.parseNumberedOutput(content, segments: request.segments)
     }
 
