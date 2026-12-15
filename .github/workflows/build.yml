@@ -8,14 +8,14 @@ on:
       runner:
         description: "編譯機（排不到時換另一種）"
         type: choice
-        default: macos-15-intel
-        options: [macos-15-intel, macos-15, macos-26, macos-latest]
+        default: macos-latest
+        options: [macos-latest, macos-15-intel, macos-15, macos-26]
 
 jobs:
   build:
-    # arm64（macos-15）2026-12-10 顯示容量不足、連續取不到；Intel 同日重跑成功過，先用 Intel。
-    # 手動執行時可選編譯機；push 觸發時用 Intel。
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    # 預設用 macos-latest（GitHub 會自動換成新版，不會過期）。
+    # 排不到或編譯失敗時，手動執行改選 macos-15-intel（Intel 編譯機 2027 年停用）。
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
