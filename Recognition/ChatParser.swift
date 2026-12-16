@@ -23,6 +23,8 @@ struct ChatBubble {
     var side: ChatSide?
     var speaker: Speaker
     var kind: MessageKind
+    /// 最後一行的位置（判斷同一行被表情符號切成兩段用）
+    var lastLine: CGRect = .zero
 }
 
 struct ParseResult {
@@ -37,6 +39,8 @@ struct ParseResult {
     var bottomEdgeKept: Int = 0
     /// 貼近 ROI 下緣、字高不完整（被裁切）而丟棄的行數
     var bottomEdgeDropped: Int = 0
+    /// 畫面下半部有鍵盤（在輸入框打字、或捷徑跳出輸入框），這張不是單純的聊天畫面
+    var keyboardVisible = false
 }
 
 /// 把 OCR 行組合成聊天氣泡，判斷說話者，並分出「圖片文字」。
@@ -63,6 +67,12 @@ struct ChatParser {
     /// - occluder: PiP 懸浮視窗在畫面中的位置。緊貼在它上緣的氣泡可能還有幾行被它蓋住，
     ///   先不輸出，等訊息往上捲、完整露出後再翻，避免只翻到半則。
     mutating func parse(_ lines: [OCRLine], animated: AnimatedGrid?, occluder: CGRect? = nil) -> ParseResult {
+        // 鍵盤打開時（在泡泡輸入框打字、或用動作按鈕跑中翻韓捷徑），按鍵和選字列會被讀成一堆一兩個字的短行。
+        // 這種畫面整張略過：不翻，也不拿來更新歷史，否則關掉鍵盤後畫面一直對不上、後面的新訊息會漏翻。
+        let keyLike = lines.filter { $0.box.minY > 0.55 && MessageDeduplicator.normalize($0.text).count <= 2 }.count
+        if keyLike >= 6 {
+            return ParseResult(bubbles: [], animatedLinesDropped: 0, keyboardVisible: true)
+        }
         var dropped = 0, edgeKept = 0, edgeDropped = 0
         /// 被動畫區略過、但看起來是訊息文字的行：它所屬的氣泡此刻不完整
         var droppedTextBoxes: [CGRect] = []
@@ -82,7 +92,8 @@ struct ChatParser {
             }
             return true
         }.sorted { $0.box.minY < $1.box.minY }
-        let (kept, headerCount) = removeHeaders(candidates)
+        let (headerless, headerCount) = removeHeaders(candidates)
+        let kept = Self.orderRows(headerless)
 
         updateTypicalHeight(kept)
 
@@ -90,17 +101,33 @@ struct ChatParser {
         for line in kept {
             let side = Self.side(of: line.box)
             let kind = kind(of: line)
+            // 同一行被表情符號切成兩段（例如「…없어서🥺 그리구」）：後半段在右邊，
+            // 不能因為位置偏右就當成粉絲的訊息另起一則，要接回同一則
+            if var last = bubbles.last, last.kind == .text, kind == .text,
+               Self.sameRow(last.lastLine, line.box),
+               line.box.minX >= last.lastLine.maxX - 0.01, line.box.minX - last.lastLine.maxX < 0.15 {
+                last.text += " " + line.text
+                last.lines[last.lines.count - 1] += " " + line.text
+                last.box = last.box.union(line.box)
+                last.lastLine = last.lastLine.union(line.box)
+                bubbles[bubbles.count - 1] = last
+                continue
+            }
             if var last = bubbles.last, shouldMerge(last, line, side: side, kind: kind) {
                 last.text += " " + line.text
                 last.lines.append(line.text)
                 last.box = last.box.union(line.box)
+                last.lastLine = line.box
                 if kind == .imageText { last.side = Self.side(of: last.box); last.speaker = speaker(for: last.side) }
                 bubbles[bubbles.count - 1] = last
             } else {
                 bubbles.append(ChatBubble(text: line.text, lines: [line.text], box: line.box, side: side,
-                                          speaker: speaker(for: side), kind: kind))
+                                          speaker: speaker(for: side), kind: kind, lastLine: line.box))
             }
         }
+        // 打開鍵盤時，按鍵上的字會被讀成一堆單一字元的「訊息」（니、다、구…），整批丟掉
+        let isTiny: (ChatBubble) -> Bool = { MessageDeduplicator.normalize($0.text).count <= 1 }
+        if bubbles.filter(isTiny).count >= 3 { bubbles.removeAll(where: isTiny) }
         var occluded = 0
         // 長訊息有幾行落在動畫區（例如旁邊的動態貼圖、捲動中）被略過時，剩下的行只是半則：
         // 先不輸出，等動畫區清除、整則完整後再翻，避免先翻半則、再翻整則。
@@ -176,6 +203,17 @@ struct ChatParser {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         guard trimmed.count <= 30, let first = trimmed.split(separator: " ").first else { return false }
         return isBadge(String(first)) && trimmed.count > first.count
+    }
+
+    /// 同一列（被表情符號切開）的片段依左到右排列；只交換相鄰的兩行，其餘維持由上到下
+    static func orderRows(_ lines: [OCRLine]) -> [OCRLine] {
+        var result = lines
+        guard result.count > 1 else { return result }
+        for i in 1..<result.count where sameRow(result[i - 1].box, result[i].box)
+            && result[i].box.minX < result[i - 1].box.minX {
+            result.swapAt(i - 1, i)
+        }
+        return result
     }
 
     static func sameRow(_ a: CGRect, _ b: CGRect) -> Bool {

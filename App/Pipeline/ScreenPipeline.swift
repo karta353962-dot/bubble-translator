@@ -59,9 +59,19 @@ final class ScreenPipeline {
         let visible = mask.map { m in lines.filter { !$0.box.intersects(m) } } ?? lines
         let hiddenByPiP = lines.count - visible.count
         let parsed = parser.parse(visible, animated: meta.animated, occluder: mask)
+        if parsed.keyboardVisible {
+            DebugLog.log(String(format: "frame %d ocr=%.0fms lines=%d → keyboard on screen, skipped", meta.seq, ocrMs, lines.count))
+            onReport?(FrameReport(seq: meta.seq, capturedAt: meta.capturedAt, ocrMs: ocrMs, lineCount: lines.count,
+                                  bubbleCount: 0, imageTextBlocks: 0, animatedLinesDropped: 0,
+                                  overlayMasked: mask != nil, forced: meta.forced == true, outcome: "keyboard"))
+            return
+        }
         // 切換聊天室或整頁跳動的差異通常 > 0.3；新訊息推上來約 0.003–0.04
         let localChange = (meta.change ?? 1) < 0.12
-        let outcome = dedup.ingest(parsed.bubbles, localChange: localChange)
+        // 用完捷徑回到泡泡、鍵盤收起時，差異也會到 0.2～0.35；真的換聊天室才會整頁都變
+        let pageChange = (meta.change ?? 1) >= 0.45
+        let historyTail = dedup.history.suffix(4).map { String($0.text.prefix(16)) }.joined(separator: " | ")
+        let outcome = dedup.ingest(parsed.bubbles, localChange: localChange, pageChange: pageChange)
         let imageBlocks = parsed.bubbles.filter { $0.kind == .imageText }.count
 
         let summary: String
@@ -82,7 +92,6 @@ final class ScreenPipeline {
         case .scrolled, .reset:
             // 方便從日誌判斷是真的捲動，還是對齊失敗
             let screenTail = parsed.bubbles.suffix(4).map { String($0.text.prefix(16)) }.joined(separator: " | ")
-            let historyTail = dedup.history.suffix(4).map { String($0.text.prefix(16)) }.joined(separator: " | ")
             DebugLog.log("  screen…: \(screenTail)")
             DebugLog.log("  history…: \(historyTail)")
         default: break

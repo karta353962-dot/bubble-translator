@@ -66,6 +66,10 @@ final class LiveTranslationController: ObservableObject {
     private var translateTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
     private var capturedAt: [UUID: Double] = [:]
+    /// 最近送翻的泡泡原文（正規化後），用來認出「同一則先讀到一半、之後又整則讀到」
+    private var recentBubbleSources: [(id: UUID, key: String, at: Date)] = []
+    /// 整則譯文到了要取代的舊「半則」譯文：新 id → 舊 id
+    private var supersedes: [UUID: [UUID]] = [:]
     private var tickTimer: Timer?
     private var tick = 0
     private var injectedCount = 0
@@ -133,6 +137,8 @@ final class LiveTranslationController: ObservableObject {
     func resetHistory() {
         pipeline.reset()
         context.reset()
+        recentBubbleSources.removeAll()
+        supersedes.removeAll()
         overlay.entries.removeAll()
         metrics = PipelineMetrics()
         DebugLog.log("history & metrics reset")
@@ -335,7 +341,10 @@ final class LiveTranslationController: ObservableObject {
         for m in wanted {
             switch (m.kind, settings.imageTextPolicy) {
             case (.text, _):
-                segments.append(SourceSegment(text: m.text, speaker: m.speaker, observedAt: m.firstSeen, mode: .screen))
+                let segment = SourceSegment(text: m.text, speaker: m.speaker, observedAt: m.firstSeen, mode: .screen)
+                guard let replaced = checkAlreadyTranslated(segment) else { continue }
+                if !replaced.isEmpty { supersedes[segment.id] = replaced }
+                segments.append(segment)
             case (.imageText, .skip):
                 metrics.imageTextSkipped += 1
                 DebugLog.log("image text skipped (policy=skip): \(m.text.prefix(40))")
@@ -355,6 +364,52 @@ final class LiveTranslationController: ObservableObject {
         }
         context.record(userContext)
         batcher.add(segments)
+    }
+
+    /// 同一則訊息常被分次讀到（先讀到前兩行、之後才整則；或兩則被讀成一則）。
+    /// - 內容全部都已經翻過 → 回傳 nil，不再翻
+    /// - 包含之前翻過的「半則」→ 照常翻整則，回傳要被取代的舊譯文 id
+    private func checkAlreadyTranslated(_ segment: SourceSegment) -> [UUID]? {
+        let key = MessageDeduplicator.normalize(segment.text)
+        let now = Date()
+        recentBubbleSources.removeAll { now.timeIntervalSince($0.at) > 600 }
+        var remaining = key
+        var replaced: [UUID] = []
+        for old in recentBubbleSources.reversed() where old.key.count >= 6 {
+            let common = Self.longestCommonSubstring(remaining, old.key)
+            guard common.count >= 6, let range = remaining.range(of: common) else { continue }
+            remaining.removeSubrange(range)
+            if common.count == old.key.count { replaced.append(old.id) }
+        }
+        if remaining.count < 3 && remaining.count < key.count {
+            DebugLog.log("  skip (already translated): \(segment.text.prefix(40))")
+            return nil
+        }
+        recentBubbleSources.append((id: segment.id, key: key, at: now))
+        if recentBubbleSources.count > 30 { recentBubbleSources.removeFirst() }
+        if !replaced.isEmpty { DebugLog.log("  full message replaces \(replaced.count) partial translation(s)") }
+        return replaced
+    }
+
+    static func longestCommonSubstring(_ a: String, _ b: String) -> String {
+        let x = Array(a), y = Array(b)
+        guard !x.isEmpty, !y.isEmpty else { return "" }
+        var prev = [Int](repeating: 0, count: y.count + 1)
+        var best = 0, end = 0
+        for i in 1...x.count {
+            var curr = [Int](repeating: 0, count: y.count + 1)
+            for j in 1...y.count where x[i - 1] == y[j - 1] {
+                curr[j] = prev[j - 1] + 1
+                if curr[j] > best { best = curr[j]; end = i }
+            }
+            prev = curr
+        }
+        return String(x[(end - best)..<end])
+    }
+
+    /// AI 判斷是亂碼、暱稱等不需要翻的那一則
+    private static func isSkip(_ translated: String) -> Bool {
+        translated.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "SKIP"
     }
 
     // MARK: - 翻譯
@@ -403,10 +458,14 @@ final class LiveTranslationController: ObservableObject {
 
     private func didTranslate(_ batch: [SourceSegment], _ results: [TranslatedSegment]) {
         inFlight = false
-        context.record(batch)
+        let skipped = Set(results.filter { Self.isSkip($0.translated) }.map(\.id))
+        if !skipped.isEmpty { DebugLog.log("AI skipped \(skipped.count) garbage line(s)") }
+        context.record(batch.filter { !skipped.contains($0.id) })
         let now = Date()
         let imageIDs = Set(batch.filter(\.isImageText).map(\.id))
-        overlay.append(results.map {
+        let superseded = Set(batch.flatMap { supersedes.removeValue(forKey: $0.id) ?? [] })
+        if !superseded.isEmpty { overlay.entries.removeAll { superseded.contains($0.id) } }
+        overlay.append(results.filter { !skipped.contains($0.id) }.map {
             let prefix = ($0.isMachine && settings.strategy != .appleOnly ? "［機翻］" : "")
                 + (imageIDs.contains($0.id) ? "［圖片］" : "")
             return OverlayEntry(id: $0.id, source: $0.source, translated: prefix + $0.translated, time: now)
@@ -433,8 +492,14 @@ final class LiveTranslationController: ObservableObject {
     /// AI 譯文比機翻晚到：把 PiP 上那幾則的機翻換成 AI 譯文
     private func upgrade(_ late: [TranslatedSegment], imageIDs: Set<UUID>) {
         var replaced = 0
-        for s in late where overlay.replace(id: s.id, translated: (imageIDs.contains(s.id) ? "［圖片］" : "") + s.translated) {
-            replaced += 1
+        for s in late {
+            if Self.isSkip(s.translated) {
+                // 機翻先顯示了亂碼的翻譯，AI 判斷不用翻 → 拿掉
+                overlay.entries.removeAll { $0.id == s.id }
+                replaced += 1
+            } else if overlay.replace(id: s.id, translated: (imageIDs.contains(s.id) ? "［圖片］" : "") + s.translated) {
+                replaced += 1
+            }
         }
         metrics.aiUpgraded += late.count
         metrics.machineOnly = max(0, metrics.machineOnly - late.count)

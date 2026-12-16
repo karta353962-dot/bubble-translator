@@ -38,7 +38,9 @@ final class MessageDeduplicator {
     /// - localChange: 擴充程式回報這張與上一張只有局部變化（不是切換聊天室或整頁跳動）。
     ///   例如畫面上方有一張大貼圖、只剩一兩則文字，一次來好幾則就把舊的全擠出畫面，
     ///   這時對不上歷史並不是換了聊天室，而是全部都是新訊息。
-    func ingest(_ bubbles: [ChatBubble], localChange: Bool = false, now: Date = Date()) -> Outcome {
+    /// - pageChange: 整頁幾乎都變了（切換聊天室）。
+    func ingest(_ bubbles: [ChatBubble], localChange: Bool = false, pageChange: Bool = true,
+                now: Date = Date()) -> Outcome {
         let screen = bubbles.map {
             ChatMessage(text: $0.text, lines: $0.lines, normalized: Self.normalize($0.text),
                         speaker: $0.speaker, kind: $0.kind, firstSeen: now)
@@ -55,6 +57,17 @@ final class MessageDeduplicator {
             history.append(contentsOf: screen)
             if history.count > capacity { history.removeFirst(history.count - capacity) }
             return .appended(screen)
+        case .none where !pageChange:
+            // 大貼圖或長訊息一次把舊訊息擠出畫面（差異約 0.15～0.25），對不上歷史，
+            // 但還是同一個聊天室：歷史裡找不到的最後幾則就是新訊息，不能整批當基準丟掉。
+            // 只看一般文字：圖片文字每次 OCR 都略有不同，重讀不代表是新的；單一字元多半是鍵盤或雜訊
+            let unseen = screen.filter { s in
+                s.kind == .text && s.normalized.count >= 2 && !history.contains { similar(s, $0) }
+            }
+            let fresh = Array(unseen.suffix(3))
+            history.append(contentsOf: screen)
+            if history.count > capacity { history.removeFirst(history.count - capacity) }
+            return fresh.isEmpty ? .reset(count: screen.count) : .appended(fresh)
         case .none:
             history = screen
             return .reset(count: screen.count)
