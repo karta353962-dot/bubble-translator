@@ -1,0 +1,12 @@
+name: Runner test
+
+# 只用來測試 GitHub 能不能分到編譯機（手動執行），跟 App 編譯無關。
+on:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "linux runner OK"
